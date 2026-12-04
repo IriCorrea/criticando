@@ -27,5 +27,12 @@ Thumbs.db
 *.log
 .mvn/wrapper/maven-wrapper.jar
 
+# Node.js / WhatsApp Gateway / Env Secrets
+**/node_modules/
+whatsapp-gateway/session/
+.env
+.env.*
+*.env
+
 /ARCHITECTURE.md
 /PROMPTS.md
