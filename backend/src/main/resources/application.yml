@@ -1,0 +1,10 @@
+spring:
+  application:
+    name: criticando-backend
+  servlet:
+    multipart:
+      max-file-size: ${MAX_UPLOAD_SIZE:5MB}
+      max-request-size: ${MAX_REQUEST_SIZE:6MB}
+
+server:
+  port: ${PORT:8080}

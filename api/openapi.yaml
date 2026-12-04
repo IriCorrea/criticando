@@ -1,0 +1,660 @@
+openapi: 3.1.0
+info:
+  title: Criticando API
+  version: 1.0.0
+  description: >
+    Contrato API-First do sistema Criticando — conquistas, figurinhas WebP para WhatsApp
+    e mural público de troféus para campanhas de RPG de mesa.
+
+servers:
+  - url: http://localhost:8080
+    description: Ambiente de desenvolvimento local
+
+tags:
+  - name: WhatsappLifecycle
+    description: Gerenciamento sob demanda (auto-wake / status) do container gateway do WhatsApp
+  - name: Campaigns
+    description: Gestão de campanhas de RPG pelo narrador autenticado
+  - name: Achievements
+    description: Catálogo de conquistas padrão (GLOBAL) e customizadas por campanha
+  - name: Trophies
+    description: Disparo de conquistas (figurinha WebP + anúncio no WhatsApp) e registro no histórico
+  - name: PublicMural
+    description: Sala pública de troféus desbloqueados da campanha (sem spoilers)
+  - name: Webhooks
+    description: Recebimento de eventos e comandos do gateway do WhatsApp
+
+paths:
+  /api/admin/whatsapp/wake:
+    post:
+      tags:
+        - WhatsappLifecycle
+      operationId: wakeWhatsappGateway
+      summary: Acorda o container do gateway do WhatsApp
+      description: Escala o container whatsapp-gateway para min_replicas = 1 e registra atividade recente.
+      security:
+        - googleBearerAuth: []
+      responses:
+        '200':
+          description: Comando de ativação processado com sucesso
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WhatsappStatusResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/admin/whatsapp/status:
+    get:
+      tags:
+        - WhatsappLifecycle
+      operationId: getWhatsappGatewayStatus
+      summary: Consulta o estado atual do gateway do WhatsApp
+      description: Retorna SLEEPING, STARTING ou READY conforme o estado atual do container.
+      security:
+        - googleBearerAuth: []
+      responses:
+        '200':
+          description: Estado atual do gateway retornado com sucesso
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WhatsappStatusResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/admin/campaigns:
+    get:
+      tags:
+        - Campaigns
+      operationId: listCampaigns
+      summary: Lista as campanhas do narrador autenticado
+      security:
+        - googleBearerAuth: []
+      responses:
+        '200':
+          description: Lista de campanhas do narrador
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/CampaignResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+
+    post:
+      tags:
+        - Campaigns
+      operationId: createCampaign
+      summary: Cria uma nova campanha de RPG
+      security:
+        - googleBearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateCampaignRequest'
+      responses:
+        '201':
+          description: Campanha criada com sucesso
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CampaignResponse'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+
+  /api/admin/campaigns/{campaignId}/achievements:
+    get:
+      tags:
+        - Achievements
+      operationId: listCampaignAchievements
+      summary: Lista conquistas GLOBAL e conquistas customizadas da campanha
+      security:
+        - googleBearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CampaignIdParam'
+      responses:
+        '200':
+          description: Catálogo de conquistas disponíveis para a campanha
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AchievementResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+
+    post:
+      tags:
+        - Achievements
+      operationId: createCampaignAchievement
+      summary: Cria uma conquista customizada para a campanha
+      description: >
+        Recebe título, descrição e imagem (PNG/JPG), converte para Sticker WebP 512x512
+        e persiste originalImageUrl e stickerWebpUrl no Blob Storage.
+      security:
+        - googleBearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CampaignIdParam'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+                - title
+                - description
+                - image
+              properties:
+                title:
+                  type: string
+                  minLength: 1
+                  maxLength: 120
+                  description: Título da conquista
+                description:
+                  type: string
+                  minLength: 1
+                  maxLength: 500
+                  description: Descrição narrativa da conquista
+                image:
+                  type: string
+                  format: binary
+                  description: Imagem da conquista (PNG ou JPG)
+      responses:
+        '201':
+          description: Conquista customizada criada com sucesso
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AchievementResponse'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+
+  /api/admin/campaigns/{campaignId}/trophies:
+    post:
+      tags:
+        - Trophies
+      operationId: awardTrophy
+      summary: Dispara uma conquista para um jogador na campanha
+      description: >
+        Valida unicidade da conquista por jogador na campanha, envia o Sticker WebP 512x512
+        seguido de mensagem textual no WhatsApp e grava o troféu em trophy_history.
+      security:
+        - googleBearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CampaignIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AwardTrophyRequest'
+      responses:
+        '201':
+          description: Troféu concedido e entregue com sucesso
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TrophyResponse'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+
+  /api/public/mural/{publicSlug}:
+    get:
+      tags:
+        - PublicMural
+      operationId: getPublicMural
+      summary: Consulta o mural público de troféus desbloqueados da campanha
+      description: >
+        Endpoint público sem autenticação. Retorna exclusivamente os troféus já desbloqueados
+        na campanha para evitar spoilers, permitindo filtro opcional por jogador.
+      security: []
+      parameters:
+        - name: publicSlug
+          in: path
+          required: true
+          description: Slug público único da campanha
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 160
+        - name: player
+          in: query
+          required: false
+          description: Filtro opcional pelo nome do jogador (aceita nome de exibição ou chave normalizada)
+          schema:
+            type: string
+            maxLength: 80
+      responses:
+        '200':
+          description: Dados públicos do mural da campanha
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicMuralResponse'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+
+  /api/webhooks/whatsapp:
+    post:
+      tags:
+        - Webhooks
+      operationId: receiveWhatsappWebhook
+      summary: Recebe mensagens do gateway do WhatsApp e processa comandos (ex. !mural)
+      security:
+        - webhookApiKeyAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WhatsappWebhookRequest'
+      responses:
+        '200':
+          description: Evento recebido e avaliado com sucesso
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WhatsappWebhookResponse'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+
+components:
+  securitySchemes:
+    googleBearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Google ID Token (JWT) enviado no header Authorization Bearer.
+    webhookApiKeyAuth:
+      type: apiKey
+      in: header
+      name: X-Webhook-Key
+      description: Chave secreta compartilhada enviada pelo gateway do WhatsApp no header X-Webhook-Key.
+
+  parameters:
+    CampaignIdParam:
+      name: campaignId
+      in: path
+      required: true
+      description: Identificador único da campanha
+      schema:
+        type: string
+        minLength: 1
+
+  responses:
+    BadRequestError:
+      description: Dados de entrada inválidos ou violação de regra de domínio
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    UnauthorizedError:
+      description: Credenciais ausentes ou inválidas
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    ForbiddenError:
+      description: Acesso negado ao recurso solicitado
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    NotFoundError:
+      description: Recurso não encontrado
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    ConflictError:
+      description: Conflito de estado — conquista já concedida ao jogador nesta campanha
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    InternalServerError:
+      description: Erro interno inesperado
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+  schemas:
+    WhatsappGatewayStatus:
+      type: string
+      description: Estado operacional do container gateway do WhatsApp
+      enum:
+        - SLEEPING
+        - STARTING
+        - READY
+
+    WhatsappStatusResponse:
+      type: object
+      required:
+        - status
+      properties:
+        status:
+          $ref: '#/components/schemas/WhatsappGatewayStatus'
+        lastActivityAt:
+          type: string
+          format: date-time
+          description: Data/hora UTC da última atividade registrada
+
+    CreateCampaignRequest:
+      type: object
+      required:
+        - name
+        - whatsappTarget
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+          description: Nome da campanha de RPG
+          examples:
+            - A Maldição de Strahd
+        whatsappTarget:
+          type: string
+          minLength: 3
+          maxLength: 120
+          description: Identificador do grupo ou número de destino no WhatsApp
+          examples:
+            - 120363044918273645@g.us
+
+    CampaignResponse:
+      type: object
+      required:
+        - id
+        - narratorEmail
+        - name
+        - publicSlug
+        - whatsappTarget
+        - createdAt
+      properties:
+        id:
+          type: string
+          description: Identificador único da campanha
+        narratorEmail:
+          type: string
+          format: email
+          description: E-mail do narrador proprietário da campanha
+        name:
+          type: string
+          description: Nome da campanha
+        publicSlug:
+          type: string
+          description: Slug URL-safe único para o mural público
+        whatsappTarget:
+          type: string
+          description: Grupo ou número de destino no WhatsApp
+        createdAt:
+          type: string
+          format: date-time
+          description: Data/hora UTC de criação da campanha
+
+    AchievementResponse:
+      type: object
+      required:
+        - id
+        - scope
+        - title
+        - description
+        - originalImageUrl
+        - stickerWebpUrl
+        - createdBy
+      properties:
+        id:
+          type: string
+          description: Identificador único da conquista
+        scope:
+          type: string
+          description: Escopo da conquista ("GLOBAL" ou "campaign:<campaignId>")
+        title:
+          type: string
+          description: Título da conquista
+        description:
+          type: string
+          description: Descrição da conquista
+        originalImageUrl:
+          type: string
+          format: uri
+          description: URL pública da imagem original no Blob Storage
+        stickerWebpUrl:
+          type: string
+          format: uri
+          description: URL pública da figurinha convertida em WebP 512x512 no Blob Storage
+        createdBy:
+          type: string
+          description: Autor da conquista ("SYSTEM" ou e-mail do narrador)
+
+    AwardTrophyRequest:
+      type: object
+      required:
+        - achievementId
+        - playerName
+      properties:
+        achievementId:
+          type: string
+          minLength: 1
+          description: Identificador da conquista a ser concedida
+        playerName:
+          type: string
+          minLength: 1
+          maxLength: 80
+          description: Nome de exibição do jogador premiado na cena
+          examples:
+            - Aragorn
+
+    TrophyResponse:
+      type: object
+      required:
+        - id
+        - campaignId
+        - playerDisplayName
+        - playerNormalizedKey
+        - achievementId
+        - achievementTitle
+        - achievementDescription
+        - originalImageUrl
+        - awardedBy
+        - awardedAt
+      properties:
+        id:
+          type: string
+          description: ID determinístico (${campaignId}_${playerNormalizedKey}_${achievementId})
+        campaignId:
+          type: string
+          description: Identificador da campanha
+        playerDisplayName:
+          type: string
+          description: Nome de exibição preservado do jogador
+        playerNormalizedKey:
+          type: string
+          description: Chave normalizada (sem acentos, trim e lowercase) do jogador
+        achievementId:
+          type: string
+          description: Identificador da conquista desbloqueada
+        achievementTitle:
+          type: string
+          description: Título da conquista no momento da premiação
+        achievementDescription:
+          type: string
+          description: Descrição da conquista no momento da premiação
+        originalImageUrl:
+          type: string
+          format: uri
+          description: URL pública da imagem da conquista
+        awardedBy:
+          type: string
+          description: E-mail do narrador que concedeu o troféu
+        awardedAt:
+          type: string
+          format: date-time
+          description: Data/hora UTC em que o troféu foi concedido
+
+    PublicMuralResponse:
+      type: object
+      required:
+        - campaignName
+        - publicSlug
+        - totalUnlocked
+        - players
+        - trophies
+      properties:
+        campaignName:
+          type: string
+          description: Nome da campanha
+        publicSlug:
+          type: string
+          description: Slug público da campanha
+        totalUnlocked:
+          type: integer
+          format: int32
+          description: Total de troféus exibidos na consulta atual
+        players:
+          type: array
+          description: Lista de nomes de exibição distintos dos jogadores já premiados na campanha
+          items:
+            type: string
+        trophies:
+          type: array
+          description: Lista de troféus desbloqueados (sem conquistas bloqueadas/spoilers)
+          items:
+            $ref: '#/components/schemas/TrophyResponse'
+
+    WhatsappWebhookRequest:
+      type: object
+      description: Payload recebido do gateway do WhatsApp (compatível com formato direto ou Evolution API)
+      properties:
+        event:
+          type: string
+          description: Tipo do evento emitido pelo gateway (ex. messages.upsert)
+        chatId:
+          type: string
+          description: Identificador direto do chat ou grupo (ex. 120363044918273645@g.us)
+        text:
+          type: string
+          description: Texto direto da mensagem recebida (ex. !mural)
+        fromMe:
+          type: boolean
+          description: Indica se a mensagem foi enviada pela própria conta conectada
+        data:
+          $ref: '#/components/schemas/WhatsappWebhookEvolutionData'
+
+    WhatsappWebhookEvolutionData:
+      type: object
+      description: Envelope de dados aninhado compatível com Evolution API
+      properties:
+        key:
+          $ref: '#/components/schemas/WhatsappWebhookMessageKey'
+        message:
+          $ref: '#/components/schemas/WhatsappWebhookMessageContent'
+
+    WhatsappWebhookMessageKey:
+      type: object
+      properties:
+        remoteJid:
+          type: string
+        fromMe:
+          type: boolean
+        id:
+          type: string
+
+    WhatsappWebhookMessageContent:
+      type: object
+      properties:
+        conversation:
+          type: string
+        extendedTextMessage:
+          type: object
+          properties:
+            text:
+              type: string
+
+    WhatsappWebhookResponse:
+      type: object
+      required:
+        - processed
+      properties:
+        processed:
+          type: boolean
+          description: Indica se um comando válido foi identificado e executado
+        command:
+          type: string
+          description: Comando identificado (ex. !mural)
+        message:
+          type: string
+          description: Detalhe do processamento realizado
+
+    ErrorResponse:
+      type: object
+      required:
+        - timestamp
+        - status
+        - error
+        - code
+        - message
+        - path
+      properties:
+        timestamp:
+          type: string
+          format: date-time
+          description: Data/hora UTC do erro
+        status:
+          type: integer
+          format: int32
+          description: Código de status HTTP
+        error:
+          type: string
+          description: Razão padrão do status HTTP
+        code:
+          type: string
+          description: Código semântico do erro de aplicação/domínio
+        message:
+          type: string
+          description: Mensagem descritiva do erro
+        path:
+          type: string
+          description: Caminho HTTP da requisição
