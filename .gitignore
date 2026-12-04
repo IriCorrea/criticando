@@ -1,0 +1,23 @@
+# Terraform (nunca versionar estado local, planos ou tfvars em repositório público)
+**/.terraform/*
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.tfvars.json
+crash.log
+crash.*.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+.terraformrc
+terraform.rc
+tfplan
+*.tfplan
+
+# IDEs & Sistema Operacional
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
