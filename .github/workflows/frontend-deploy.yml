@@ -1,13 +1,6 @@
 name: Frontend CI/CD (Vite + OpenAPI Types + Azure Storage Static Website)
 
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - 'frontend/**'
-      - 'api/openapi.yaml'
-      - '.github/workflows/frontend-deploy.yml'
   pull_request:
     branches:
       - main
@@ -33,59 +26,12 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  check-trigger:
-    name: Evaluate Trigger & Infra Orchestration
-    runs-on: ubuntu-latest
-    if: >-
-      (github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main')) &&
-      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-    outputs:
-      should_run: ${{ steps.gate.outputs.should_run }}
-      should_deploy: ${{ steps.gate.outputs.should_deploy }}
-
-    steps:
-      - name: Checkout History for Push Diff Check
-        if: github.event_name == 'push'
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Decide Execution Mode
-        id: gate
-        env:
-          EVENT_BEFORE: ${{ github.event.before }}
-          EVENT_AFTER: ${{ github.event.after }}
-        run: |
-          if [ "${GITHUB_EVENT_NAME}" = "push" ]; then
-            if [ -n "${EVENT_BEFORE}" ] && [ "${EVENT_BEFORE}" != "0000000000000000000000000000000000000000" ] && git cat-file -e "${EVENT_BEFORE}^{commit}" 2>/dev/null; then
-              CHANGED_FILES="$(git diff --name-only "${EVENT_BEFORE}" "${EVENT_AFTER}")"
-            else
-              CHANGED_FILES="$(git diff-tree --no-commit-id --name-only -r "${EVENT_AFTER}")"
-            fi
-
-            if echo "${CHANGED_FILES}" | grep -Eq '^(infra/|\.github/workflows/infra-deploy\.yml$)'; then
-              echo "Commit also modifies infra/** or infra-deploy.yml; deferring execution to workflow_run after Infra Deploy completes."
-              echo "should_run=false" >> "$GITHUB_OUTPUT"
-              echo "should_deploy=false" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-          fi
-
-          echo "should_run=true" >> "$GITHUB_OUTPUT"
-
-          if [ "${GITHUB_EVENT_NAME}" = "workflow_run" ]; then
-            echo "should_deploy=true" >> "$GITHUB_OUTPUT"
-          elif { [ "${GITHUB_EVENT_NAME}" = "push" ] || [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; } && [ "${GITHUB_REF}" = "refs/heads/main" ]; then
-            echo "should_deploy=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "should_deploy=false" >> "$GITHUB_OUTPUT"
-          fi
-
   build-and-deploy:
     name: Generate API Types, Build & Upload to $web
-    needs: check-trigger
-    if: needs.check-trigger.outputs.should_run == 'true'
     runs-on: ubuntu-latest
+    if: >-
+      (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
 
     steps:
       - name: Checkout Repository
@@ -118,8 +64,8 @@ jobs:
 
       - name: Azure Login (OIDC)
         if: >-
-          needs.check-trigger.outputs.should_deploy == 'true' &&
-          (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
+          (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success') ||
+          (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
         uses: azure/login@v2
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
@@ -128,8 +74,8 @@ jobs:
 
       - name: Upload Static Bundle to Azure Storage ($web)
         if: >-
-          needs.check-trigger.outputs.should_deploy == 'true' &&
-          (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
+          (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success') ||
+          (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
         env:
           RESOURCE_GROUP_NAME: ${{ vars.RESOURCE_GROUP_NAME }}
           STORAGE_ACCOUNT_NAME: ${{ secrets.STORAGE_ACCOUNT_NAME }}
