@@ -43,12 +43,7 @@ output "whatsapp_gateway_internal_url" {
   value       = "https://${azurerm_container_app.whatsapp_gateway.ingress[0].fqdn}"
 }
 
-output "static_web_app_name" {
-  description = "Nome do Azure Static Web App do frontend React."
-  value       = azurerm_static_web_app.frontend.name
-}
-
 output "frontend_url" {
-  description = "URL HTTPS pública do frontend React no Azure Static Web Apps."
-  value       = "https://${azurerm_static_web_app.frontend.default_host_name}"
+  description = "URL HTTPS pública do frontend React no Azure Storage Static Website (primary_web_endpoint sem barra final)."
+  value       = trimsuffix(azurerm_storage_account.main.primary_web_endpoint, "/")
 }

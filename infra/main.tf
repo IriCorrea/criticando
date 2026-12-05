@@ -47,6 +47,12 @@ resource "azurerm_storage_share" "whatsapp_session" {
   quota              = var.file_share_quota_gb
 }
 
+resource "azurerm_storage_account_static_website" "frontend" {
+  storage_account_id = azurerm_storage_account.main.id
+  index_document     = "index.html"
+  error_404_document = "index.html"
+}
+
 resource "azurerm_cosmosdb_account" "main" {
   name                = var.cosmosdb_account_name
   location            = azurerm_resource_group.main.location
@@ -83,20 +89,12 @@ resource "azurerm_cosmosdb_sql_container" "containers" {
   partition_key_paths = [each.value]
 }
 
-# --- Fase 5: Compute (Azure Container Apps Consumption) & Frontend (Azure Static Web Apps Free) ---
+# --- Fase 5: Compute (Azure Container Apps Consumption) & Frontend (Azure Storage Static Website) ---
 
 locals {
-  frontend_default_url = "https://${azurerm_static_web_app.frontend.default_host_name}"
+  frontend_default_url = trimsuffix(azurerm_storage_account.main.primary_web_endpoint, "/")
   cors_allowed_origins = trimspace(var.extra_cors_allowed_origins) != "" ? "${local.frontend_default_url},${trimspace(var.extra_cors_allowed_origins)}" : local.frontend_default_url
   backend_webhook_url  = "https://${var.api_container_app_name}.${azurerm_container_app_environment.main.default_domain}/api/webhooks/whatsapp"
-}
-
-resource "azurerm_static_web_app" "frontend" {
-  name                = var.static_web_app_name
-  resource_group_name = azurerm_resource_group.main.name
-  location            = var.static_web_app_location
-  sku_tier            = "Free"
-  sku_size            = "Free"
 }
 
 resource "azurerm_container_app_environment" "main" {
