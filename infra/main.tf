@@ -101,6 +101,11 @@ resource "azurerm_container_app_environment" "main" {
   name                = var.container_app_environment_name
   location            = azurerm_resource_group.main.location
   resource_group_name = azurerm_resource_group.main.name
+
+  workload_profile {
+    name                  = "Consumption"
+    workload_profile_type = "Consumption"
+  }
 }
 
 resource "azurerm_container_app_environment_storage" "whatsapp_session" {
@@ -117,6 +122,7 @@ resource "azurerm_container_app" "whatsapp_gateway" {
   container_app_environment_id = azurerm_container_app_environment.main.id
   resource_group_name          = azurerm_resource_group.main.name
   revision_mode                = "Single"
+  workload_profile_name        = "Consumption"
 
   secret {
     name  = "whatsapp-api-key"
@@ -222,6 +228,7 @@ resource "azurerm_container_app" "api" {
   container_app_environment_id = azurerm_container_app_environment.main.id
   resource_group_name          = azurerm_resource_group.main.name
   revision_mode                = "Single"
+  workload_profile_name        = "Consumption"
 
   identity {
     type = "SystemAssigned"
