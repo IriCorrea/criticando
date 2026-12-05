@@ -100,7 +100,7 @@ variable "cosmosdb_containers" {
   }
 }
 
-# --- Fase 5: Compute (Azure Container Apps) e Hospedagem Frontend (Azure Static Web Apps) ---
+# --- Fase 5: Compute (Azure Container Apps) e Segredos da Aplicação ---
 
 variable "container_app_environment_name" {
   description = "Nome do Azure Container Apps Environment (plano Consumption)."
@@ -149,27 +149,6 @@ variable "whatsapp_container_image" {
   validation {
     condition     = length(trimspace(var.whatsapp_container_image)) > 0
     error_message = "A imagem do container do gateway WhatsApp (whatsapp_container_image) não pode ser vazia."
-  }
-}
-
-variable "static_web_app_name" {
-  description = "Nome do Azure Static Web App (SKU Free) para o frontend React."
-  type        = string
-
-  validation {
-    condition     = can(regex("^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,38}[a-zA-Z0-9])?$", var.static_web_app_name))
-    error_message = "O static_web_app_name deve conter apenas letras, números e hífens (até 40 caracteres)."
-  }
-}
-
-variable "static_web_app_location" {
-  description = "Região suportada pelo Azure Static Web Apps (westus2, centralus, eastus2, westeurope ou eastasia)."
-  type        = string
-  default     = "eastus2"
-
-  validation {
-    condition     = contains(["westus2", "centralus", "eastus2", "westeurope", "eastasia"], lower(var.static_web_app_location))
-    error_message = "O static_web_app_location deve ser uma região suportada pelo Azure Static Web Apps: westus2, centralus, eastus2, westeurope ou eastasia."
   }
 }
 
@@ -224,7 +203,7 @@ variable "whatsapp_log_level" {
 }
 
 variable "extra_cors_allowed_origins" {
-  description = "Origens CORS extras separadas por vírgula além do domínio padrão do Static Web App (opcional)."
+  description = "Origens CORS extras separadas por vírgula além do endpoint público do Azure Storage Static Website (opcional)."
   type        = string
   default     = ""
 }

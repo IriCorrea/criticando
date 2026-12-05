@@ -34,12 +34,10 @@ env:
   TF_VAR_cosmosdb_account_name: ${{ secrets.COSMOSDB_ACCOUNT_NAME }}
   TF_VAR_cosmosdb_free_tier_enabled: ${{ vars.COSMOSDB_FREE_TIER_ENABLED }}
 
-  # Fase 5 — Compute (Container Apps), Static Web Apps e segredos da aplicação
+  # Fase 5 — Compute (Container Apps), Storage Static Website e segredos da aplicação
   TF_VAR_container_app_environment_name: ${{ vars.CONTAINER_APP_ENVIRONMENT_NAME }}
   TF_VAR_api_container_app_name: ${{ vars.API_CONTAINER_APP_NAME }}
   TF_VAR_whatsapp_container_app_name: ${{ vars.WHATSAPP_CONTAINER_APP_NAME }}
-  TF_VAR_static_web_app_name: ${{ vars.STATIC_WEB_APP_NAME }}
-  TF_VAR_static_web_app_location: ${{ vars.STATIC_WEB_APP_LOCATION || 'eastus2' }}
   TF_VAR_whatsapp_auto_sleep_idle_hours: ${{ vars.WHATSAPP_AUTO_SLEEP_IDLE_HOURS || '3' }}
   TF_VAR_whatsapp_log_level: ${{ vars.WHATSAPP_LOG_LEVEL || 'info' }}
   TF_VAR_extra_cors_allowed_origins: ${{ vars.EXTRA_CORS_ALLOWED_ORIGINS || '' }}

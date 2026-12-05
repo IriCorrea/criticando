@@ -15,6 +15,13 @@ on:
       - 'backend/**'
       - 'api/openapi.yaml'
       - '.github/workflows/backend-deploy.yml'
+  workflow_run:
+    workflows:
+      - "Infra Deploy (Terraform + OIDC)"
+    types:
+      - completed
+    branches:
+      - main
   workflow_dispatch:
 
 permissions:
@@ -27,8 +34,56 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  check-trigger:
+    name: Evaluate Trigger & Infra Orchestration
+    runs-on: ubuntu-latest
+    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main')
+    outputs:
+      should_run: ${{ steps.gate.outputs.should_run }}
+      should_deploy: ${{ steps.gate.outputs.should_deploy }}
+
+    steps:
+      - name: Checkout History for Push Diff Check
+        if: github.event_name == 'push'
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Decide Execution Mode
+        id: gate
+        env:
+          EVENT_BEFORE: ${{ github.event.before }}
+          EVENT_AFTER: ${{ github.event.after }}
+        run: |
+          if [ "${GITHUB_EVENT_NAME}" = "push" ]; then
+            if [ -n "${EVENT_BEFORE}" ] && [ "${EVENT_BEFORE}" != "0000000000000000000000000000000000000000" ] && git cat-file -e "${EVENT_BEFORE}^{commit}" 2>/dev/null; then
+              CHANGED_FILES="$(git diff --name-only "${EVENT_BEFORE}" "${EVENT_AFTER}")"
+            else
+              CHANGED_FILES="$(git diff-tree --no-commit-id --name-only -r "${EVENT_AFTER}")"
+            fi
+
+            if echo "${CHANGED_FILES}" | grep -Eq '^(infra/|\.github/workflows/infra-deploy\.yml$)'; then
+              echo "Commit also modifies infra/** or infra-deploy.yml; deferring execution to workflow_run after Infra Deploy completes."
+              echo "should_run=false" >> "$GITHUB_OUTPUT"
+              echo "should_deploy=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+
+          echo "should_run=true" >> "$GITHUB_OUTPUT"
+
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_run" ]; then
+            echo "should_deploy=true" >> "$GITHUB_OUTPUT"
+          elif { [ "${GITHUB_EVENT_NAME}" = "push" ] || [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; } && [ "${GITHUB_REF}" = "refs/heads/main" ]; then
+            echo "should_deploy=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_deploy=false" >> "$GITHUB_OUTPUT"
+          fi
+
   test:
     name: OpenAPI Scaffolding & Unit Tests
+    needs: check-trigger
+    if: needs.check-trigger.outputs.should_run == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -38,6 +93,8 @@ jobs:
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || '' }}
 
       - name: Setup Java 21
         uses: actions/setup-java@v4
@@ -51,20 +108,26 @@ jobs:
 
   deploy:
     name: Build, Push GHCR & Update Container App
-    needs: test
+    needs: [check-trigger, test]
     runs-on: ubuntu-latest
-    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+    if: >-
+      needs.check-trigger.outputs.should_deploy == 'true' &&
+      (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
 
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || '' }}
 
       - name: Compute Lowercase Image Reference
+        env:
+          TARGET_SHA: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
         run: |
           OWNER_LOWER="${GITHUB_REPOSITORY_OWNER,,}"
           IMAGE_NAME="ghcr.io/${OWNER_LOWER}/criticando-backend"
           echo "IMAGE_NAME=${IMAGE_NAME}" >> "$GITHUB_ENV"
-          echo "IMAGE_TAG=${GITHUB_SHA}" >> "$GITHUB_ENV"
+          echo "IMAGE_TAG=${TARGET_SHA}" >> "$GITHUB_ENV"
 
       - name: Setup Docker Buildx
         uses: docker/setup-buildx-action@v3
