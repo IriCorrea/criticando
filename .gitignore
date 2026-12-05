@@ -21,3 +21,18 @@ tfplan
 *.iml
 .DS_Store
 Thumbs.db
+
+# Backend (Java / Maven)
+**/target/
+*.log
+.mvn/wrapper/maven-wrapper.jar
+
+# Node.js / WhatsApp Gateway / Env Secrets
+**/node_modules/
+whatsapp-gateway/session/
+.env
+.env.*
+*.env
+
+/ARCHITECTURE.md
+/PROMPTS.md

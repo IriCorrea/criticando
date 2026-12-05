@@ -1,0 +1,76 @@
+spring:
+  application:
+    name: ${SPRING_APPLICATION_NAME:criticando-backend}
+  servlet:
+    multipart:
+      max-file-size: ${MAX_UPLOAD_SIZE:5MB}
+      max-request-size: ${MAX_REQUEST_SIZE:6MB}
+
+server:
+  port: ${PORT:8080}
+
+criticando:
+  security:
+    google-client-id: ${GOOGLE_CLIENT_ID}
+    google-issuer-uri: ${GOOGLE_ISSUER_URI:https://accounts.google.com}
+    google-jwk-set-uri: ${GOOGLE_JWK_SET_URI:https://www.googleapis.com/oauth2/v3/certs}
+    webhook-api-key: ${WEBHOOK_API_KEY}
+    cors-allowed-origins: ${CORS_ALLOWED_ORIGINS:}
+  cosmos:
+    enabled: ${COSMOS_ENABLED:true}
+    endpoint: ${COSMOS_ENDPOINT:}
+    key: ${COSMOS_KEY:}
+    database: ${COSMOS_DATABASE:}
+    campaigns-container: ${COSMOS_CAMPAIGNS_CONTAINER:campaigns}
+    achievements-container: ${COSMOS_ACHIEVEMENTS_CONTAINER:achievements}
+    trophies-container: ${COSMOS_TROPHIES_CONTAINER:trophy_history}
+  storage:
+    enabled: ${STORAGE_ENABLED:true}
+    blob-endpoint: ${STORAGE_BLOB_ENDPOINT:}
+    connection-string: ${STORAGE_CONNECTION_STRING:}
+    container-name: ${BLOB_CONTAINER_NAME:}
+    local-base-url: ${LOCAL_MEDIA_BASE_URL:}
+  whatsapp:
+    gateway-url: ${WHATSAPP_GATEWAY_URL}
+    api-key: ${WHATSAPP_API_KEY}
+    public-mural-base-url: ${PUBLIC_MURAL_BASE_URL}
+    auto-sleep-idle-hours: ${WHATSAPP_AUTO_SLEEP_IDLE_HOURS:3}
+    auto-sleep-check-interval-ms: ${WHATSAPP_AUTO_SLEEP_CHECK_INTERVAL_MS:300000}
+    wake-ready-timeout-ms: ${WHATSAPP_WAKE_READY_TIMEOUT_MS:15000}
+    wake-poll-interval-ms: ${WHATSAPP_WAKE_POLL_INTERVAL_MS:1000}
+    scheduler-enabled: ${WHATSAPP_SCHEDULER_ENABLED:true}
+  azure-arm:
+    enabled: ${AZURE_ARM_ENABLED:true}
+    management-endpoint: ${AZURE_ARM_ENDPOINT:https://management.azure.com}
+    subscription-id: ${AZURE_SUBSCRIPTION_ID:}
+    resource-group-name: ${RESOURCE_GROUP_NAME:}
+    whatsapp-container-app-name: ${WHATSAPP_CONTAINER_APP_NAME:}
+    api-version: ${AZURE_CONTAINER_APPS_API_VERSION:2024-03-01}
+    management-scope: ${AZURE_ARM_SCOPE:https://management.azure.com/.default}
+  seeder:
+    enabled: ${DEFAULT_ACHIEVEMENTS_SEEDER_ENABLED:true}
+
+---
+spring:
+  config:
+    activate:
+      on-profile: local
+
+criticando:
+  security:
+    google-client-id: ${GOOGLE_CLIENT_ID:local-google-client-id}
+    webhook-api-key: ${WEBHOOK_API_KEY:local-webhook-api-key}
+    cors-allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173}
+  cosmos:
+    enabled: ${COSMOS_ENABLED:false}
+    database: ${COSMOS_DATABASE:criticando-db}
+  storage:
+    enabled: ${STORAGE_ENABLED:false}
+    container-name: ${BLOB_CONTAINER_NAME:achievements}
+    local-base-url: ${LOCAL_MEDIA_BASE_URL:http://localhost:8080/local-media}
+  whatsapp:
+    gateway-url: ${WHATSAPP_GATEWAY_URL:http://localhost:3001}
+    api-key: ${WHATSAPP_API_KEY:local-whatsapp-api-key}
+    public-mural-base-url: ${PUBLIC_MURAL_BASE_URL:http://localhost:5173}
+  azure-arm:
+    enabled: ${AZURE_ARM_ENABLED:false}

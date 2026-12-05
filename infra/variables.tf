@@ -99,3 +99,132 @@ variable "cosmosdb_containers" {
     trophy_history = "/campaignId"
   }
 }
+
+# --- Fase 5: Compute (Azure Container Apps) e Hospedagem Frontend (Azure Static Web Apps) ---
+
+variable "container_app_environment_name" {
+  description = "Nome do Azure Container Apps Environment (plano Consumption)."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$", var.container_app_environment_name))
+    error_message = "O container_app_environment_name deve conter apenas letras minúsculas, números e hífens (até 32 caracteres)."
+  }
+}
+
+variable "api_container_app_name" {
+  description = "Nome do Azure Container App da API backend Java 21."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[a-z](?:[a-z0-9-]{0,30}[a-z0-9])?$", var.api_container_app_name))
+    error_message = "O api_container_app_name deve começar com letra minúscula e conter apenas letras minúsculas, números e hífens (até 32 caracteres)."
+  }
+}
+
+variable "api_container_image" {
+  description = "Imagem OCI no GHCR para o backend Java 21 (ex: ghcr.io/<owner>/criticando-backend:latest)."
+  type        = string
+
+  validation {
+    condition     = length(trimspace(var.api_container_image)) > 0
+    error_message = "A imagem do container da API (api_container_image) não pode ser vazia."
+  }
+}
+
+variable "whatsapp_container_app_name" {
+  description = "Nome do Azure Container App interno do gateway WhatsApp."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[a-z](?:[a-z0-9-]{0,30}[a-z0-9])?$", var.whatsapp_container_app_name))
+    error_message = "O whatsapp_container_app_name deve começar com letra minúscula e conter apenas letras minúsculas, números e hífens (até 32 caracteres)."
+  }
+}
+
+variable "whatsapp_container_image" {
+  description = "Imagem OCI no GHCR para o gateway WhatsApp (ex: ghcr.io/<owner>/criticando-whatsapp-gateway:latest)."
+  type        = string
+
+  validation {
+    condition     = length(trimspace(var.whatsapp_container_image)) > 0
+    error_message = "A imagem do container do gateway WhatsApp (whatsapp_container_image) não pode ser vazia."
+  }
+}
+
+variable "static_web_app_name" {
+  description = "Nome do Azure Static Web App (SKU Free) para o frontend React."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,38}[a-zA-Z0-9])?$", var.static_web_app_name))
+    error_message = "O static_web_app_name deve conter apenas letras, números e hífens (até 40 caracteres)."
+  }
+}
+
+variable "static_web_app_location" {
+  description = "Região suportada pelo Azure Static Web Apps (westus2, centralus, eastus2, westeurope ou eastasia)."
+  type        = string
+  default     = "eastus2"
+
+  validation {
+    condition     = contains(["westus2", "centralus", "eastus2", "westeurope", "eastasia"], lower(var.static_web_app_location))
+    error_message = "O static_web_app_location deve ser uma região suportada pelo Azure Static Web Apps: westus2, centralus, eastus2, westeurope ou eastasia."
+  }
+}
+
+variable "google_client_id" {
+  description = "Client ID do Google OAuth 2.0 utilizado na validação de JWT dos endpoints /api/admin/**."
+  type        = string
+  sensitive   = true
+
+  validation {
+    condition     = length(trimspace(var.google_client_id)) > 0
+    error_message = "O google_client_id não pode ser vazio."
+  }
+}
+
+variable "whatsapp_api_key" {
+  description = "Chave secreta compartilhada entre backend e gateway WhatsApp (header X-Api-Key)."
+  type        = string
+  sensitive   = true
+
+  validation {
+    condition     = length(trimspace(var.whatsapp_api_key)) >= 16
+    error_message = "A whatsapp_api_key deve possuir pelo menos 16 caracteres."
+  }
+}
+
+variable "webhook_api_key" {
+  description = "Chave secreta compartilhada para autenticar chamadas do gateway ao webhook /api/webhooks/whatsapp (header X-Webhook-Key)."
+  type        = string
+  sensitive   = true
+
+  validation {
+    condition     = length(trimspace(var.webhook_api_key)) >= 16
+    error_message = "A webhook_api_key deve possuir pelo menos 16 caracteres."
+  }
+}
+
+variable "whatsapp_auto_sleep_idle_hours" {
+  description = "Horas de inatividade antes de o agendador retornar o gateway WhatsApp para min_replicas = 0."
+  type        = number
+  default     = 3
+
+  validation {
+    condition     = var.whatsapp_auto_sleep_idle_hours >= 1 && var.whatsapp_auto_sleep_idle_hours <= 24
+    error_message = "whatsapp_auto_sleep_idle_hours deve estar entre 1 e 24 horas."
+  }
+}
+
+variable "whatsapp_log_level" {
+  description = "Nível de log do gateway WhatsApp (ex: info, warn, error)."
+  type        = string
+  default     = "info"
+}
+
+variable "extra_cors_allowed_origins" {
+  description = "Origens CORS extras separadas por vírgula além do domínio padrão do Static Web App (opcional)."
+  type        = string
+  default     = ""
+}
