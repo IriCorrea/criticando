@@ -37,7 +37,7 @@ export class ApiError extends Error {
 }
 
 function getBaseUrl(): string {
-  const raw = import.meta.env.VITE_API_BASE_URL ?? "";
+  const raw = import.meta.env.VITE_API_BASE_URL || import.meta.env.VITE_API_URL || "";
   return raw.replace(/\/+$/, "");
 }
 
@@ -107,6 +107,12 @@ export async function adminRequest<
 
 export function getWhatsappStatus(token: string): Promise<WhatsappStatus> {
   return adminRequest("/api/admin/whatsapp/status", "get", token);
+}
+
+export function wakeWhatsappGateway(
+  token: string,
+): Promise<operations["wakeWhatsappGateway"]["responses"][200]["content"]["application/json"]> {
+  return adminRequest("/api/admin/whatsapp/wake", "post", token);
 }
 
 export function listCampaigns(

@@ -24,7 +24,11 @@ import {
 import { NewAchievementModal } from "../components/NewAchievementModal";
 import { NewCampaignModal } from "../components/NewCampaignModal";
 import { QuickAwardPanel } from "../components/QuickAwardPanel";
-import { WhatsappGatewaySlot } from "../components/WhatsappGatewaySlot";
+import {
+  WhatsappGatewayBanner,
+  WhatsappGatewaySlot,
+} from "../components/WhatsappGatewaySlot";
+import { useWhatsappGateway } from "../hooks/useWhatsappGateway";
 
 const SELECTED_CAMPAIGN_STORAGE_KEY = "criticando.selected-campaign-id";
 
@@ -72,6 +76,12 @@ export function DashboardPage() {
     signOut();
     navigate("/login", { replace: true });
   }, [navigate, signOut]);
+
+  const whatsappGateway = useWhatsappGateway({
+    token,
+    autoWakeOnMount: true,
+    onUnauthorized: handleUnauthorized,
+  });
 
   const loadCampaigns = useCallback(async () => {
     if (!token) return;
@@ -317,7 +327,7 @@ export function DashboardPage() {
               <span>Nova campanha</span>
             </button>
 
-            <WhatsappGatewaySlot token={token} />
+            <WhatsappGatewaySlot gateway={whatsappGateway} />
 
             {selectedCampaign && (
               <button
@@ -446,12 +456,13 @@ export function DashboardPage() {
         </div>
 
         <div>
-          <WhatsappGatewaySlot token={token} />
+          <WhatsappGatewaySlot gateway={whatsappGateway} />
         </div>
       </div>
 
       {/* Main Content ("Caderno da campanha") */}
       <main className="mx-auto flex w-full max-w-[1440px] flex-1 flex-col gap-6 px-5 py-6 md:px-12 md:py-12">
+        <WhatsappGatewayBanner gateway={whatsappGateway} />
         {campaignsLoading ? (
           <div className="flex flex-col gap-6">
             <div className="flex flex-col gap-2">
