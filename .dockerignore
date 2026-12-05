@@ -1,0 +1,12 @@
+# Keep root Docker build context (used by backend/Dockerfile) lean and secret-free
+.git
+.github
+.env
+.env.*
+infra
+frontend
+whatsapp-gateway
+backend/target
+**/node_modules
+**/*.md
+**/*.log

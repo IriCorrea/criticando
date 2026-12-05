@@ -18,6 +18,8 @@ provider "azurerm" {
   use_oidc = true
 }
 
+data "azurerm_client_config" "current" {}
+
 resource "azurerm_resource_group" "main" {
   name     = var.resource_group_name
   location = var.location
@@ -79,4 +81,329 @@ resource "azurerm_cosmosdb_sql_container" "containers" {
   account_name        = azurerm_cosmosdb_account.main.name
   database_name       = azurerm_cosmosdb_sql_database.main.name
   partition_key_paths = [each.value]
+}
+
+# --- Fase 5: Compute (Azure Container Apps Consumption) & Frontend (Azure Static Web Apps Free) ---
+
+locals {
+  frontend_default_url = "https://${azurerm_static_web_app.frontend.default_host_name}"
+  cors_allowed_origins = trimspace(var.extra_cors_allowed_origins) != "" ? "${local.frontend_default_url},${trimspace(var.extra_cors_allowed_origins)}" : local.frontend_default_url
+  backend_webhook_url  = "https://${var.api_container_app_name}.${azurerm_container_app_environment.main.default_domain}/api/webhooks/whatsapp"
+}
+
+resource "azurerm_static_web_app" "frontend" {
+  name                = var.static_web_app_name
+  resource_group_name = azurerm_resource_group.main.name
+  location            = var.static_web_app_location
+  sku_tier            = "Free"
+  sku_size            = "Free"
+}
+
+resource "azurerm_container_app_environment" "main" {
+  name                = var.container_app_environment_name
+  location            = azurerm_resource_group.main.location
+  resource_group_name = azurerm_resource_group.main.name
+}
+
+resource "azurerm_container_app_environment_storage" "whatsapp_session" {
+  name                         = "whatsapp-session-storage"
+  container_app_environment_id = azurerm_container_app_environment.main.id
+  account_name                 = azurerm_storage_account.main.name
+  share_name                   = azurerm_storage_share.whatsapp_session.name
+  access_key                   = azurerm_storage_account.main.primary_access_key
+  access_mode                  = "ReadWrite"
+}
+
+resource "azurerm_container_app" "whatsapp_gateway" {
+  name                         = var.whatsapp_container_app_name
+  container_app_environment_id = azurerm_container_app_environment.main.id
+  resource_group_name          = azurerm_resource_group.main.name
+  revision_mode                = "Single"
+
+  secret {
+    name  = "whatsapp-api-key"
+    value = var.whatsapp_api_key
+  }
+
+  secret {
+    name  = "webhook-api-key"
+    value = var.webhook_api_key
+  }
+
+  ingress {
+    external_enabled = false
+    target_port      = 3001
+    transport        = "http"
+
+    traffic_weight {
+      latest_revision = true
+      percentage      = 100
+    }
+  }
+
+  template {
+    min_replicas = 0
+    max_replicas = 1
+
+    volume {
+      name         = "whatsapp-session"
+      storage_name = azurerm_container_app_environment_storage.whatsapp_session.name
+      storage_type = "AzureFile"
+    }
+
+    container {
+      name   = "whatsapp-gateway"
+      image  = var.whatsapp_container_image
+      cpu    = 0.25
+      memory = "0.5Gi"
+
+      volume_mounts {
+        name = "whatsapp-session"
+        path = "/app/session"
+      }
+
+      env {
+        name  = "NODE_ENV"
+        value = "production"
+      }
+
+      env {
+        name  = "PORT"
+        value = "3001"
+      }
+
+      env {
+        name  = "SESSION_DIR"
+        value = "/app/session"
+      }
+
+      env {
+        name  = "LOG_LEVEL"
+        value = var.whatsapp_log_level
+      }
+
+      env {
+        name  = "BACKEND_WEBHOOK_URL"
+        value = local.backend_webhook_url
+      }
+
+      env {
+        name        = "WHATSAPP_API_KEY"
+        secret_name = "whatsapp-api-key"
+      }
+
+      env {
+        name        = "WEBHOOK_API_KEY"
+        secret_name = "webhook-api-key"
+      }
+
+      liveness_probe {
+        transport               = "HTTP"
+        path                    = "/livez"
+        port                    = 3001
+        initial_delay           = 15
+        interval_seconds        = 30
+        timeout                 = 5
+        failure_count_threshold = 3
+      }
+    }
+  }
+
+  lifecycle {
+    # min_replicas é gerenciado dinamicamente pelo Auto-Wake / Auto-Sleep (3h) do backend;
+    # image é atualizada pelo pipeline whatsapp-gateway-deploy.yml a cada release.
+    ignore_changes = [
+      template[0].min_replicas,
+      template[0].container[0].image,
+    ]
+  }
+}
+
+resource "azurerm_container_app" "api" {
+  name                         = var.api_container_app_name
+  container_app_environment_id = azurerm_container_app_environment.main.id
+  resource_group_name          = azurerm_resource_group.main.name
+  revision_mode                = "Single"
+
+  identity {
+    type = "SystemAssigned"
+  }
+
+  secret {
+    name  = "whatsapp-api-key"
+    value = var.whatsapp_api_key
+  }
+
+  secret {
+    name  = "webhook-api-key"
+    value = var.webhook_api_key
+  }
+
+  ingress {
+    external_enabled = true
+    target_port      = 8080
+    transport        = "http"
+
+    traffic_weight {
+      latest_revision = true
+      percentage      = 100
+    }
+  }
+
+  template {
+    min_replicas = 0
+    max_replicas = 2
+
+    container {
+      name   = "criticando-api"
+      image  = var.api_container_image
+      cpu    = 0.5
+      memory = "1Gi"
+
+      env {
+        name  = "PORT"
+        value = "8080"
+      }
+
+      env {
+        name  = "GOOGLE_CLIENT_ID"
+        value = var.google_client_id
+      }
+
+      env {
+        name  = "CORS_ALLOWED_ORIGINS"
+        value = local.cors_allowed_origins
+      }
+
+      env {
+        name  = "PUBLIC_MURAL_BASE_URL"
+        value = local.frontend_default_url
+      }
+
+      env {
+        name  = "COSMOS_ENABLED"
+        value = "true"
+      }
+
+      env {
+        name  = "COSMOS_ENDPOINT"
+        value = azurerm_cosmosdb_account.main.endpoint
+      }
+
+      env {
+        name  = "COSMOS_DATABASE"
+        value = azurerm_cosmosdb_sql_database.main.name
+      }
+
+      env {
+        name  = "COSMOS_CAMPAIGNS_CONTAINER"
+        value = "campaigns"
+      }
+
+      env {
+        name  = "COSMOS_ACHIEVEMENTS_CONTAINER"
+        value = "achievements"
+      }
+
+      env {
+        name  = "COSMOS_TROPHIES_CONTAINER"
+        value = "trophy_history"
+      }
+
+      env {
+        name  = "STORAGE_ENABLED"
+        value = "true"
+      }
+
+      env {
+        name  = "STORAGE_BLOB_ENDPOINT"
+        value = azurerm_storage_account.main.primary_blob_endpoint
+      }
+
+      env {
+        name  = "BLOB_CONTAINER_NAME"
+        value = azurerm_storage_container.media.name
+      }
+
+      env {
+        name  = "WHATSAPP_GATEWAY_URL"
+        value = "https://${azurerm_container_app.whatsapp_gateway.ingress[0].fqdn}"
+      }
+
+      env {
+        name        = "WHATSAPP_API_KEY"
+        secret_name = "whatsapp-api-key"
+      }
+
+      env {
+        name        = "WEBHOOK_API_KEY"
+        secret_name = "webhook-api-key"
+      }
+
+      env {
+        name  = "WHATSAPP_AUTO_SLEEP_IDLE_HOURS"
+        value = tostring(var.whatsapp_auto_sleep_idle_hours)
+      }
+
+      env {
+        name  = "WHATSAPP_SCHEDULER_ENABLED"
+        value = "true"
+      }
+
+      env {
+        name  = "AZURE_ARM_ENABLED"
+        value = "true"
+      }
+
+      env {
+        name  = "AZURE_SUBSCRIPTION_ID"
+        value = data.azurerm_client_config.current.subscription_id
+      }
+
+      env {
+        name  = "RESOURCE_GROUP_NAME"
+        value = azurerm_resource_group.main.name
+      }
+
+      env {
+        name  = "WHATSAPP_CONTAINER_APP_NAME"
+        value = azurerm_container_app.whatsapp_gateway.name
+      }
+
+      env {
+        name  = "DEFAULT_ACHIEVEMENTS_SEEDER_ENABLED"
+        value = "true"
+      }
+    }
+  }
+
+  lifecycle {
+    # image é atualizada pelo pipeline backend-deploy.yml a cada release.
+    ignore_changes = [
+      template[0].container[0].image,
+    ]
+  }
+}
+
+# Permissão RBAC restrita ao escopo exclusivo do Container App do WhatsApp para o backend alternar min_replicas (0 <-> 1)
+resource "azurerm_role_assignment" "api_whatsapp_lifecycle" {
+  scope                = azurerm_container_app.whatsapp_gateway.id
+  role_definition_name = "Contributor"
+  principal_id         = azurerm_container_app.api.identity[0].principal_id
+}
+
+# Permissão RBAC sem segredos estáticos para a Managed Identity do backend gravar/ler imagens e stickers no Blob Storage
+resource "azurerm_role_assignment" "api_blob_data_contributor" {
+  scope                = azurerm_storage_container.media.id
+  role_definition_name = "Storage Blob Data Contributor"
+  principal_id         = azurerm_container_app.api.identity[0].principal_id
+}
+
+# Permissão RBAC de plano de dados do Cosmos DB NoSQL (Cosmos DB Built-in Data Contributor) via Managed Identity
+resource "azurerm_cosmosdb_sql_role_assignment" "api_cosmos_data_contributor" {
+  resource_group_name = azurerm_resource_group.main.name
+  account_name        = azurerm_cosmosdb_account.main.name
+  role_definition_id  = "${azurerm_cosmosdb_account.main.id}/sqlRoleDefinitions/00000000-0000-0000-0000-000000000002"
+  principal_id        = azurerm_container_app.api.identity[0].principal_id
+  scope               = azurerm_cosmosdb_account.main.id
 }

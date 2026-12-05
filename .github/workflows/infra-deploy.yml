@@ -30,7 +30,7 @@ env:
   ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
   ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
-  # Parametrização da Infraestrutura via GitHub Secrets e Variables
+  # Fase 1 — Infraestrutura base via GitHub Secrets e Variables
   TF_VAR_location: ${{ vars.AZURE_LOCATION }}
   TF_VAR_resource_group_name: ${{ vars.RESOURCE_GROUP_NAME }}
   TF_VAR_storage_account_name: ${{ secrets.STORAGE_ACCOUNT_NAME }}
@@ -39,6 +39,19 @@ env:
   TF_VAR_file_share_quota_gb: ${{ vars.FILE_SHARE_QUOTA_GB }}
   TF_VAR_cosmosdb_account_name: ${{ secrets.COSMOSDB_ACCOUNT_NAME }}
   TF_VAR_cosmosdb_free_tier_enabled: ${{ vars.COSMOSDB_FREE_TIER_ENABLED }}
+
+  # Fase 5 — Compute (Container Apps), Static Web Apps e segredos da aplicação
+  TF_VAR_container_app_environment_name: ${{ vars.CONTAINER_APP_ENVIRONMENT_NAME }}
+  TF_VAR_api_container_app_name: ${{ vars.API_CONTAINER_APP_NAME }}
+  TF_VAR_whatsapp_container_app_name: ${{ vars.WHATSAPP_CONTAINER_APP_NAME }}
+  TF_VAR_static_web_app_name: ${{ vars.STATIC_WEB_APP_NAME }}
+  TF_VAR_static_web_app_location: ${{ vars.STATIC_WEB_APP_LOCATION || 'eastus2' }}
+  TF_VAR_whatsapp_auto_sleep_idle_hours: ${{ vars.WHATSAPP_AUTO_SLEEP_IDLE_HOURS || '3' }}
+  TF_VAR_whatsapp_log_level: ${{ vars.WHATSAPP_LOG_LEVEL || 'info' }}
+  TF_VAR_extra_cors_allowed_origins: ${{ vars.EXTRA_CORS_ALLOWED_ORIGINS || '' }}
+  TF_VAR_google_client_id: ${{ secrets.GOOGLE_CLIENT_ID }}
+  TF_VAR_whatsapp_api_key: ${{ secrets.WHATSAPP_API_KEY }}
+  TF_VAR_webhook_api_key: ${{ secrets.WEBHOOK_API_KEY }}
 
 jobs:
   terraform:
@@ -54,6 +67,15 @@ jobs:
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
+
+      - name: Resolve Lowercase GHCR Image Defaults
+        env:
+          CUSTOM_API_IMAGE: ${{ vars.API_CONTAINER_IMAGE }}
+          CUSTOM_WHATSAPP_IMAGE: ${{ vars.WHATSAPP_CONTAINER_IMAGE }}
+        run: |
+          OWNER_LOWER="${GITHUB_REPOSITORY_OWNER,,}"
+          echo "TF_VAR_api_container_image=${CUSTOM_API_IMAGE:-ghcr.io/${OWNER_LOWER}/criticando-backend:latest}" >> "$GITHUB_ENV"
+          echo "TF_VAR_whatsapp_container_image=${CUSTOM_WHATSAPP_IMAGE:-ghcr.io/${OWNER_LOWER}/criticando-whatsapp-gateway:latest}" >> "$GITHUB_ENV"
 
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@v3
