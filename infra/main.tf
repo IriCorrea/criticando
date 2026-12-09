@@ -99,8 +99,11 @@ resource "azurerm_cosmosdb_sql_container" "containers" {
 
 locals {
   frontend_default_url = trimsuffix(azurerm_storage_account.main.primary_web_endpoint, "/")
-  cors_allowed_origins = trimspace(var.extra_cors_allowed_origins) != "" ? "${local.frontend_default_url},${trimspace(var.extra_cors_allowed_origins)}" : local.frontend_default_url
-  backend_webhook_url  = "https://${var.api_container_app_name}.${azurerm_container_app_environment.main.default_domain}/api/webhooks/whatsapp"
+  cors_allowed_origins = join(",", distinct(compact([
+    for origin in concat([local.frontend_default_url], split(",", var.extra_cors_allowed_origins)) :
+    trimsuffix(trimspace(origin), "/")
+  ])))
+  backend_webhook_url = "https://${var.api_container_app_name}.${azurerm_container_app_environment.main.default_domain}/api/webhooks/whatsapp"
 }
 
 resource "azurerm_log_analytics_workspace" "main" {

@@ -54,14 +54,6 @@ jobs:
         working-directory: frontend
         run: npm run generate:api
 
-      - name: Build Production Bundle
-        working-directory: frontend
-        env:
-          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL || vars.VITE_API_URL }}
-          VITE_API_URL: ${{ vars.VITE_API_URL || vars.VITE_API_BASE_URL }}
-          VITE_GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID || vars.VITE_GOOGLE_CLIENT_ID }}
-        run: npm run build
-
       - name: Azure Login (OIDC)
         if: >-
           (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success') ||
@@ -71,6 +63,47 @@ jobs:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Resolve Backend API URL
+        env:
+          SHOULD_QUERY_AZURE: ${{ ((github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) && 'true' || 'false' }}
+          RESOURCE_GROUP_NAME: ${{ vars.RESOURCE_GROUP_NAME }}
+          API_CONTAINER_APP_NAME: ${{ vars.API_CONTAINER_APP_NAME }}
+          FALLBACK_API_URL: "https://ca-criticando-api-prod.wittypebble-34523623.brazilsouth.azurecontainerapps.io"
+        run: |
+          RAW_API_URL=""
+
+          if [ "${SHOULD_QUERY_AZURE}" = "true" ] && [ -n "${RESOURCE_GROUP_NAME}" ] && [ -n "${API_CONTAINER_APP_NAME}" ]; then
+            LIVE_FQDN="$(az containerapp show \
+              --name "${API_CONTAINER_APP_NAME}" \
+              --resource-group "${RESOURCE_GROUP_NAME}" \
+              --query 'properties.configuration.ingress.fqdn' -o tsv 2>/dev/null || true)"
+            LIVE_FQDN="$(echo "${LIVE_FQDN}" | tr -d '\r' | xargs)"
+            if [ -n "${LIVE_FQDN}" ]; then
+              RAW_API_URL="https://${LIVE_FQDN}"
+            fi
+          fi
+
+          if [ -z "${RAW_API_URL}" ]; then
+            RAW_API_URL="${FALLBACK_API_URL}"
+          fi
+
+          # Normaliza protocolo duplicado e barra final
+          NORMALIZED_URL="$(echo "${RAW_API_URL}" | tr -d '\r' | xargs | sed -E 's#^(https?://)+#https://#I; s#/+$##')"
+          if [[ ! "${NORMALIZED_URL}" =~ ^https?:// ]]; then
+            NORMALIZED_URL="https://${NORMALIZED_URL}"
+          fi
+
+          echo "Resolved API URL for frontend build: ${NORMALIZED_URL}"
+          echo "RESOLVED_API_URL=${NORMALIZED_URL}" >> "$GITHUB_ENV"
+
+      - name: Build Production Bundle
+        working-directory: frontend
+        env:
+          VITE_API_BASE_URL: ${{ env.RESOLVED_API_URL }}
+          VITE_API_URL: ${{ env.RESOLVED_API_URL }}
+          VITE_GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID || vars.VITE_GOOGLE_CLIENT_ID }}
+        run: npm run build
 
       - name: Upload Static Bundle to Azure Storage ($web)
         if: >-

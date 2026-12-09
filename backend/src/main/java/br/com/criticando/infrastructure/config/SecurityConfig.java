@@ -177,7 +177,8 @@ public class SecurityConfig {
         List<String> origins = properties.security() != null && properties.security().corsAllowedOrigins() != null
                 ? properties.security().corsAllowedOrigins().stream()
                         .filter(origin -> origin != null && !origin.isBlank())
-                        .map(String::trim)
+                        .map(origin -> origin.trim().replaceAll("/+$", ""))
+                        .distinct()
                         .toList()
                 : List.of();
         configuration.setAllowedOrigins(origins);

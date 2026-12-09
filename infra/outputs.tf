@@ -40,7 +40,7 @@ output "api_container_app_name" {
 
 output "api_url" {
   description = "URL HTTPS pública da API backend no Azure Container Apps."
-  value       = "https://${azurerm_container_app.api.ingress[0].fqdn}"
+  value       = trimsuffix("https://${replace(azurerm_container_app.api.ingress[0].fqdn, "/^https?:\\/\\//", "")}", "/")
 }
 
 output "whatsapp_container_app_name" {
