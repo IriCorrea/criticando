@@ -41,6 +41,12 @@ resource "azurerm_storage_container" "media" {
   container_access_type = "blob"
 }
 
+resource "azurerm_storage_container" "whatsapp_session" {
+  name                  = var.whatsapp_session_blob_container_name
+  storage_account_id    = azurerm_storage_account.main.id
+  container_access_type = "private"
+}
+
 resource "azurerm_storage_share" "whatsapp_session" {
   name               = var.file_share_name
   storage_account_id = azurerm_storage_account.main.id
@@ -118,13 +124,16 @@ resource "azurerm_container_app_environment" "main" {
   }
 }
 
-resource "azurerm_container_app_environment_storage" "whatsapp_session" {
-  name                         = "whatsapp-session-storage"
-  container_app_environment_id = azurerm_container_app_environment.main.id
-  account_name                 = azurerm_storage_account.main.name
-  share_name                   = azurerm_storage_share.whatsapp_session.name
-  access_key                   = azurerm_storage_account.main.primary_access_key
-  access_mode                  = "ReadWrite"
+resource "azurerm_user_assigned_identity" "whatsapp_gateway" {
+  name                = "id-${var.whatsapp_container_app_name}"
+  location            = azurerm_resource_group.main.location
+  resource_group_name = azurerm_resource_group.main.name
+}
+
+resource "azurerm_user_assigned_identity" "api" {
+  name                = "id-${var.api_container_app_name}"
+  location            = azurerm_resource_group.main.location
+  resource_group_name = azurerm_resource_group.main.name
 }
 
 resource "azurerm_container_app" "whatsapp_gateway" {
@@ -132,7 +141,11 @@ resource "azurerm_container_app" "whatsapp_gateway" {
   container_app_environment_id = azurerm_container_app_environment.main.id
   resource_group_name          = azurerm_resource_group.main.name
   revision_mode                = "Single"
-  workload_profile_name        = "Consumption"
+
+  identity {
+    type         = "UserAssigned"
+    identity_ids = [azurerm_user_assigned_identity.whatsapp_gateway.id]
+  }
 
   secret {
     name  = "whatsapp-api-key"
@@ -159,22 +172,11 @@ resource "azurerm_container_app" "whatsapp_gateway" {
     min_replicas = 0
     max_replicas = 1
 
-    volume {
-      name         = "whatsapp-session"
-      storage_name = azurerm_container_app_environment_storage.whatsapp_session.name
-      storage_type = "AzureFile"
-    }
-
     container {
       name   = "whatsapp-gateway"
       image  = var.whatsapp_container_image
       cpu    = 0.25
       memory = "0.5Gi"
-
-      volume_mounts {
-        name = "whatsapp-session"
-        path = "/app/session"
-      }
 
       env {
         name  = "NODE_ENV"
@@ -189,6 +191,21 @@ resource "azurerm_container_app" "whatsapp_gateway" {
       env {
         name  = "SESSION_DIR"
         value = "/app/session"
+      }
+
+      env {
+        name  = "AZURE_CLIENT_ID"
+        value = azurerm_user_assigned_identity.whatsapp_gateway.client_id
+      }
+
+      env {
+        name  = "STORAGE_BLOB_ENDPOINT"
+        value = azurerm_storage_account.main.primary_blob_endpoint
+      }
+
+      env {
+        name  = "WHATSAPP_SESSION_BLOB_CONTAINER_NAME"
+        value = azurerm_storage_container.whatsapp_session.name
       }
 
       env {
@@ -238,10 +255,10 @@ resource "azurerm_container_app" "api" {
   container_app_environment_id = azurerm_container_app_environment.main.id
   resource_group_name          = azurerm_resource_group.main.name
   revision_mode                = "Single"
-  workload_profile_name        = "Consumption"
 
   identity {
-    type = "SystemAssigned"
+    type         = "UserAssigned"
+    identity_ids = [azurerm_user_assigned_identity.api.id]
   }
 
   secret {
@@ -278,6 +295,11 @@ resource "azurerm_container_app" "api" {
       env {
         name  = "PORT"
         value = "8080"
+      }
+
+      env {
+        name  = "AZURE_CLIENT_ID"
+        value = azurerm_user_assigned_identity.api.client_id
       }
 
       env {
@@ -404,14 +426,21 @@ resource "azurerm_container_app" "api" {
 resource "azurerm_role_assignment" "api_whatsapp_lifecycle" {
   scope                = azurerm_container_app.whatsapp_gateway.id
   role_definition_name = "Contributor"
-  principal_id         = azurerm_container_app.api.identity[0].principal_id
+  principal_id         = azurerm_user_assigned_identity.api.principal_id
 }
 
 # Permissão RBAC sem segredos estáticos para a Managed Identity do backend gravar/ler imagens e stickers no Blob Storage
 resource "azurerm_role_assignment" "api_blob_data_contributor" {
   scope                = azurerm_storage_container.media.id
   role_definition_name = "Storage Blob Data Contributor"
-  principal_id         = azurerm_container_app.api.identity[0].principal_id
+  principal_id         = azurerm_user_assigned_identity.api.principal_id
+}
+
+# Permissão RBAC sem segredos estáticos para a Managed Identity do gateway WhatsApp persistir/ler a sessão no Blob Storage privado
+resource "azurerm_role_assignment" "whatsapp_session_blob_data_contributor" {
+  scope                = azurerm_storage_container.whatsapp_session.id
+  role_definition_name = "Storage Blob Data Contributor"
+  principal_id         = azurerm_user_assigned_identity.whatsapp_gateway.principal_id
 }
 
 # Permissão RBAC de plano de dados do Cosmos DB NoSQL (Cosmos DB Built-in Data Contributor) via Managed Identity
@@ -419,6 +448,6 @@ resource "azurerm_cosmosdb_sql_role_assignment" "api_cosmos_data_contributor" {
   resource_group_name = azurerm_resource_group.main.name
   account_name        = azurerm_cosmosdb_account.main.name
   role_definition_id  = "${azurerm_cosmosdb_account.main.id}/sqlRoleDefinitions/00000000-0000-0000-0000-000000000002"
-  principal_id        = azurerm_container_app.api.identity[0].principal_id
+  principal_id        = azurerm_user_assigned_identity.api.principal_id
   scope               = azurerm_cosmosdb_account.main.id
 }

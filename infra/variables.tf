@@ -38,6 +38,17 @@ variable "blob_container_name" {
   }
 }
 
+variable "whatsapp_session_blob_container_name" {
+  description = "Nome do container Blob privado na Storage Account para persistência da sessão do gateway WhatsApp."
+  type        = string
+  default     = "whatsapp-session"
+
+  validation {
+    condition     = can(regex("^[a-z0-9](?:[a-z0-9-]{1,61}[a-z0-9])?$", var.whatsapp_session_blob_container_name))
+    error_message = "O whatsapp_session_blob_container_name deve seguir as regras de nomenclatura do Azure Blob Storage (3 a 63 caracteres, minúsculas, números e hífens)."
+  }
+}
+
 variable "file_share_name" {
   description = "Nome do Azure File Share para persistência da sessão do gateway do WhatsApp."
   type        = string

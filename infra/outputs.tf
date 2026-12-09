@@ -8,13 +8,23 @@ output "cosmosdb_endpoint" {
   value       = azurerm_cosmosdb_account.main.endpoint
 }
 
+output "storage_account_name" {
+  description = "Nome da Azure Storage Account utilizada para mídias, frontend estático e persistência da sessão do WhatsApp via Blob Storage."
+  value       = azurerm_storage_account.main.name
+}
+
 output "storage_blob_endpoint" {
-  description = "Endpoint primário do Azure Blob Storage para URLs públicas de conquistas e figurinhas."
+  description = "Endpoint primário do Azure Blob Storage para mídias públicas e sessão privada do gateway WhatsApp."
   value       = azurerm_storage_account.main.primary_blob_endpoint
 }
 
+output "whatsapp_session_blob_container_name" {
+  description = "Nome do container Blob privado provisionado para persistência da sessão do gateway WhatsApp."
+  value       = azurerm_storage_container.whatsapp_session.name
+}
+
 output "file_share_name" {
-  description = "Nome do Azure File Share provisionado para persistência da sessão do WhatsApp."
+  description = "Nome do Azure File Share provisionado na Storage Account."
   value       = azurerm_storage_share.whatsapp_session.name
 }
 
