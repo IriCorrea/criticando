@@ -102,6 +102,17 @@ variable "cosmosdb_containers" {
 
 # --- Fase 5: Compute (Azure Container Apps) e Segredos da Aplicação ---
 
+variable "log_analytics_workspace_name" {
+  description = "Nome do Azure Log Analytics Workspace vinculado ao Container Apps Environment."
+  type        = string
+  default     = "log-criticando-prod"
+
+  validation {
+    condition     = can(regex("^[a-zA-Z0-9][a-zA-Z0-9-]{2,61}[a-zA-Z0-9]$", var.log_analytics_workspace_name))
+    error_message = "O log_analytics_workspace_name deve ter entre 4 e 63 caracteres (letras, números e hífens, sem iniciar ou terminar com hífen)."
+  }
+}
+
 variable "container_app_environment_name" {
   description = "Nome do Azure Container Apps Environment (plano Consumption)."
   type        = string
