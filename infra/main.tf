@@ -97,10 +97,20 @@ locals {
   backend_webhook_url  = "https://${var.api_container_app_name}.${azurerm_container_app_environment.main.default_domain}/api/webhooks/whatsapp"
 }
 
-resource "azurerm_container_app_environment" "main" {
-  name                = var.container_app_environment_name
+resource "azurerm_log_analytics_workspace" "main" {
+  name                = var.log_analytics_workspace_name
   location            = azurerm_resource_group.main.location
   resource_group_name = azurerm_resource_group.main.name
+  sku                 = "PerGB2018"
+  retention_in_days   = 30
+}
+
+resource "azurerm_container_app_environment" "main" {
+  name                       = var.container_app_environment_name
+  location                   = azurerm_resource_group.main.location
+  resource_group_name        = azurerm_resource_group.main.name
+  logs_destination           = "log-analytics"
+  log_analytics_workspace_id = azurerm_log_analytics_workspace.main.id
 
   workload_profile {
     name                  = "Consumption"
