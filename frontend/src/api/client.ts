@@ -36,9 +36,29 @@ export class ApiError extends Error {
   }
 }
 
+const DEFAULT_PRODUCTION_API_URL =
+  "https://ca-criticando-api-prod.wittypebble-34523623.brazilsouth.azurecontainerapps.io";
+
+function normalizeBaseUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+
+  const withoutDuplicateProtocol = trimmed.replace(/^(https?:\/\/)+/i, (match) =>
+    match.toLowerCase().startsWith("http://") ? "http://" : "https://",
+  );
+  const withProtocol = /^https?:\/\//i.test(withoutDuplicateProtocol)
+    ? withoutDuplicateProtocol
+    : `https://${withoutDuplicateProtocol}`;
+
+  return withProtocol.replace(/\/+$/, "");
+}
+
 function getBaseUrl(): string {
-  const raw = import.meta.env.VITE_API_BASE_URL || import.meta.env.VITE_API_URL || "";
-  return raw.replace(/\/+$/, "");
+  const raw =
+    import.meta.env.VITE_API_BASE_URL ||
+    import.meta.env.VITE_API_URL ||
+    (import.meta.env.PROD ? DEFAULT_PRODUCTION_API_URL : "");
+  return normalizeBaseUrl(raw);
 }
 
 function isErrorResponse(value: unknown): value is ErrorResponse {
