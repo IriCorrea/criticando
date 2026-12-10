@@ -5,6 +5,7 @@ import br.com.criticando.domain.model.Campaign;
 import br.com.criticando.infrastructure.adapter.in.web.api.CampaignsApi;
 import br.com.criticando.infrastructure.adapter.in.web.dto.CampaignResponse;
 import br.com.criticando.infrastructure.adapter.in.web.dto.CreateCampaignRequest;
+import br.com.criticando.infrastructure.adapter.in.web.dto.UpdateCampaignRequest;
 import br.com.criticando.infrastructure.adapter.in.web.mapper.OpenApiWebMapper;
 import br.com.criticando.infrastructure.security.AuthenticatedNarratorProvider;
 import org.springframework.http.HttpStatus;
@@ -38,6 +39,25 @@ public class CampaignController implements CampaignsApi {
                 mapper.toCreateCampaignCommand(createCampaignRequest, narratorEmail)
         );
         return ResponseEntity.status(HttpStatus.CREATED).body(mapper.toCampaignResponse(created));
+    }
+
+    @Override
+    public ResponseEntity<CampaignResponse> updateCampaign(
+            String campaignId,
+            UpdateCampaignRequest updateCampaignRequest
+    ) {
+        String narratorEmail = narratorProvider.getCurrentNarratorEmail();
+        Campaign updated = manageCampaignUseCase.updateCampaign(
+                mapper.toUpdateCampaignCommand(campaignId, updateCampaignRequest, narratorEmail)
+        );
+        return ResponseEntity.ok(mapper.toCampaignResponse(updated));
+    }
+
+    @Override
+    public ResponseEntity<Void> deleteCampaign(String campaignId) {
+        String narratorEmail = narratorProvider.getCurrentNarratorEmail();
+        manageCampaignUseCase.deleteCampaign(campaignId, narratorEmail);
+        return ResponseEntity.noContent().build();
     }
 
     @Override

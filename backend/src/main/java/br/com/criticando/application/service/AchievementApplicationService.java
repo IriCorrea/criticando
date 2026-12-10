@@ -12,10 +12,12 @@ import br.com.criticando.domain.model.Campaign;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 
 public class AchievementApplicationService implements ManageAchievementUseCase {
@@ -45,6 +47,17 @@ public class AchievementApplicationService implements ManageAchievementUseCase {
         this.mediaStoragePort = Objects.requireNonNull(mediaStoragePort, "mediaStoragePort é obrigatório.");
     }
 
+    private static final List<String> DEFAULT_GLOBAL_ORDER = List.of(
+            "global-falha-critica-4k",
+            "global-sobrevivente-1hp",
+            "global-plano-duvidoso",
+            "global-ima-de-encrenca",
+            "global-diplomacia-improvavel",
+            "global-especialista-distracoes",
+            "global-virada-de-chave",
+            "global-matador-de-gigantes"
+    );
+
     @Override
     public List<Achievement> listAvailableForCampaign(String campaignId, String narratorEmail) {
         Campaign campaign = findAndAuthorizeCampaign(campaignId, narratorEmail);
@@ -54,10 +67,25 @@ public class AchievementApplicationService implements ManageAchievementUseCase {
                 Achievement.campaignScope(campaign.id())
         );
 
-        List<Achievement> combined = new ArrayList<>(globalAchievements.size() + campaignAchievements.size());
-        combined.addAll(globalAchievements);
+        Set<String> overriddenGlobalIds = new HashSet<>();
+        for (Achievement custom : campaignAchievements) {
+            custom.overriddenGlobalAchievementId(campaign.id()).ifPresent(overriddenGlobalIds::add);
+        }
+
+        List<Achievement> filteredGlobals = globalAchievements.stream()
+                .filter(global -> !overriddenGlobalIds.contains(global.id()))
+                .sorted((left, right) -> Integer.compare(globalOrderIndex(left.id()), globalOrderIndex(right.id())))
+                .toList();
+
+        List<Achievement> combined = new ArrayList<>(filteredGlobals.size() + campaignAchievements.size());
+        combined.addAll(filteredGlobals);
         combined.addAll(campaignAchievements);
         return Collections.unmodifiableList(combined);
+    }
+
+    private static int globalOrderIndex(String id) {
+        int idx = DEFAULT_GLOBAL_ORDER.indexOf(id);
+        return idx >= 0 ? idx : Integer.MAX_VALUE;
     }
 
     @Override
@@ -72,7 +100,85 @@ public class AchievementApplicationService implements ManageAchievementUseCase {
             throw new DomainException("O arquivo de imagem da conquista é obrigatório.");
         }
 
-        String normalizedContentType = normalizeContentType(command.contentType());
+        String achievementId = UUID.randomUUID().toString();
+        UploadedMediaUrls uploadedMedia = convertAndUploadImage(
+                achievementId,
+                command.imageBytes(),
+                command.contentType()
+        );
+
+        Achievement achievement = Achievement.createForCampaign(
+                achievementId,
+                campaign.id(),
+                command.title(),
+                command.description(),
+                uploadedMedia.originalImageUrl(),
+                uploadedMedia.stickerWebpUrl(),
+                command.narratorEmail()
+        );
+
+        return achievementRepositoryPort.save(achievement);
+    }
+
+    @Override
+    public Achievement updateAchievement(UpdateAchievementCommand command) {
+        if (command == null) {
+            throw new DomainException("Os dados para edição da conquista são obrigatórios.");
+        }
+
+        Campaign campaign = findAndAuthorizeCampaign(command.campaignId(), command.narratorEmail());
+        if (command.achievementId() == null || command.achievementId().isBlank()) {
+            throw new DomainException("O identificador da conquista é obrigatório.");
+        }
+
+        String cleanAchievementId = command.achievementId().trim();
+        Achievement existing = achievementRepositoryPort.findById(cleanAchievementId)
+                .orElseThrow(() -> new ResourceNotFoundException("Conquista", cleanAchievementId));
+
+        if (!existing.isAvailableForCampaign(campaign.id())) {
+            throw new ResourceNotFoundException("Conquista", cleanAchievementId);
+        }
+
+        String originalImageUrl = existing.originalImageUrl();
+        String stickerWebpUrl = existing.stickerWebpUrl();
+
+        if (command.imageBytes() != null && command.imageBytes().length > 0) {
+            String assetKey = UUID.randomUUID().toString();
+            UploadedMediaUrls uploadedMedia = convertAndUploadImage(
+                    assetKey,
+                    command.imageBytes(),
+                    command.contentType()
+            );
+            originalImageUrl = uploadedMedia.originalImageUrl();
+            stickerWebpUrl = uploadedMedia.stickerWebpUrl();
+        }
+
+        Achievement updated;
+        if (existing.isGlobal()) {
+            String overrideId = Achievement.campaignOverrideId(existing.id(), campaign.id());
+            updated = Achievement.createForCampaign(
+                    overrideId,
+                    campaign.id(),
+                    command.title(),
+                    command.description(),
+                    originalImageUrl,
+                    stickerWebpUrl,
+                    command.narratorEmail()
+            );
+        } else {
+            updated = existing.withUpdates(
+                    command.title(),
+                    command.description(),
+                    originalImageUrl,
+                    stickerWebpUrl
+            );
+        }
+
+        return achievementRepositoryPort.save(updated);
+    }
+
+    private UploadedMediaUrls convertAndUploadImage(String assetKey, byte[] imageBytes, String contentType) {
+        String normalizedContentType = normalizeContentType(contentType);
         String extension = SUPPORTED_CONTENT_TYPES.get(normalizedContentType);
         if (extension == null) {
             throw new DomainException(
@@ -81,18 +187,17 @@ public class AchievementApplicationService implements ManageAchievementUseCase {
             );
         }
 
-        byte[] stickerWebpBytes = stickerConverterPort.convertToWebpSticker(command.imageBytes());
+        byte[] stickerWebpBytes = stickerConverterPort.convertToWebpSticker(imageBytes);
         if (stickerWebpBytes == null || stickerWebpBytes.length == 0) {
             throw new DomainException("Falha ao converter a imagem da conquista para Sticker WebP 512x512.");
         }
 
-        String achievementId = UUID.randomUUID().toString();
-        String originalObjectName = "orig-%s%s".formatted(achievementId, extension);
-        String stickerObjectName = "sticker-%s.webp".formatted(achievementId);
+        String originalObjectName = "orig-%s%s".formatted(assetKey, extension);
+        String stickerObjectName = "sticker-%s.webp".formatted(assetKey);
 
         String originalImageUrl = mediaStoragePort.uploadMedia(
                 originalObjectName,
-                command.imageBytes(),
+                imageBytes,
                 normalizedContentType
         );
         String stickerWebpUrl = mediaStoragePort.uploadMedia(
@@ -100,18 +205,10 @@ public class AchievementApplicationService implements ManageAchievementUseCase {
                 stickerWebpBytes,
                 WEBP_CONTENT_TYPE
         );
+        return new UploadedMediaUrls(originalImageUrl, stickerWebpUrl);
+    }
 
-        Achievement achievement = Achievement.createForCampaign(
-                achievementId,
-                campaign.id(),
-                command.title(),
-                command.description(),
-                originalImageUrl,
-                stickerWebpUrl,
-                command.narratorEmail()
-        );
-
-        return achievementRepositoryPort.save(achievement);
+    private record UploadedMediaUrls(String originalImageUrl, String stickerWebpUrl) {
     }
 
     private Campaign findAndAuthorizeCampaign(String campaignId, String narratorEmail) {

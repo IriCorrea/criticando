@@ -66,6 +66,8 @@ public class CosmosTrophyRepositoryAdapter implements TrophyRepositoryPort {
         }
     }
 
+    private static final int HTTP_NOT_FOUND = 404;
+
     @Override
     public List<Trophy> findByCampaignId(String campaignId) {
         SqlQuerySpec query = new SqlQuerySpec(
@@ -78,5 +80,22 @@ public class CosmosTrophyRepositoryAdapter implements TrophyRepositoryPort {
                 .stream()
                 .map(mapper::toDomain)
                 .toList();
+    }
+
+    @Override
+    public void deleteByCampaignId(String campaignId) {
+        if (campaignId == null || campaignId.isBlank()) {
+            return;
+        }
+        PartitionKey partitionKey = new PartitionKey(campaignId);
+        for (Trophy trophy : findByCampaignId(campaignId)) {
+            try {
+                container.deleteItem(trophy.id(), partitionKey, new CosmosItemRequestOptions());
+            } catch (CosmosException ex) {
+                if (ex.getStatusCode() != HTTP_NOT_FOUND) {
+                    throw ex;
+                }
+            }
+        }
     }
 }

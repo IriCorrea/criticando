@@ -9,6 +9,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Component;
 
 import javax.imageio.ImageIO;
@@ -23,6 +24,7 @@ import java.awt.geom.RoundRectangle2D;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
@@ -39,6 +41,14 @@ public class DefaultAchievementsSeeder implements ApplicationRunner {
 
     private static final Logger log = LoggerFactory.getLogger(DefaultAchievementsSeeder.class);
 
+    private static final Set<String> LEGACY_OBSOLETE_IDS = Set.of(
+            "global-acerto-critico",
+            "global-falha-critica",
+            "global-primeiro-sangue",
+            "global-mestre-da-labia",
+            "global-sobrevivente-improvavel"
+    );
+
     private record SeedDefinition(
             String id,
             String title,
@@ -51,44 +61,68 @@ public class DefaultAchievementsSeeder implements ApplicationRunner {
 
     private static final List<SeedDefinition> DEFAULT_SEEDS = List.of(
             new SeedDefinition(
-                    "global-acerto-critico",
-                    "Acerto Crítico!",
-                    "Tirou 20 natural no momento decisivo da cena.",
-                    "D20 = 20",
-                    new Color(180, 120, 20),
-                    new Color(255, 215, 64)
-            ),
-            new SeedDefinition(
-                    "global-falha-critica",
-                    "Falha Crítica!",
-                    "Tirou 1 natural e transformou o plano em um caos memorável.",
+                    "global-falha-critica-4k",
+                    "Falha Crítica em 4K",
+                    "Errou tão bonito que até os dados sentiram vergonha.",
                     "D20 = 1",
-                    new Color(145, 28, 38),
-                    new Color(244, 88, 102)
+                    new Color(158, 57, 34),
+                    new Color(253, 249, 241)
             ),
             new SeedDefinition(
-                    "global-primeiro-sangue",
-                    "Primeiro Sangue",
-                    "Desferiu o golpe inaugural do combate contra a ameaça principal.",
-                    "1ST HIT",
-                    new Color(110, 32, 92),
-                    new Color(218, 112, 214)
-            ),
-            new SeedDefinition(
-                    "global-mestre-da-labia",
-                    "Mestre da Lábia",
-                    "Resolveu um encontro mortal apenas na interpretação e persuasão.",
-                    "CHA +20",
-                    new Color(22, 98, 126),
-                    new Color(94, 214, 248)
-            ),
-            new SeedDefinition(
-                    "global-sobrevivente-improvavel",
-                    "Sobrevivente Improvável",
-                    "Permaneceu de pé com 1 PV contra todas as probabilidades.",
+                    "global-sobrevivente-1hp",
+                    "Sobrevivente de 1 HP",
+                    "Estava a um golpe da morte, mas a morte perdeu a iniciativa..",
                     "1 HP",
-                    new Color(28, 112, 68),
-                    new Color(98, 232, 156)
+                    new Color(142, 46, 34),
+                    new Color(250, 232, 198)
+            ),
+            new SeedDefinition(
+                    "global-plano-duvidoso",
+                    "Plano Duvidoso, Execução Perfeita",
+                    "Não fazia sentido. Funcionou. Não faça perguntas.",
+                    "PLANO!",
+                    new Color(128, 72, 32),
+                    new Color(246, 212, 134)
+            ),
+            new SeedDefinition(
+                    "global-ima-de-encrenca",
+                    "Imã de Encrenca",
+                    "Se tem perigo, você já está a caminho.",
+                    "PERIGO",
+                    new Color(156, 52, 36),
+                    new Color(249, 224, 186)
+            ),
+            new SeedDefinition(
+                    "global-diplomacia-improvavel",
+                    "Diplomacia Improvável",
+                    "Falou tanto que até o inimigo esqueceu de atacar.",
+                    "CHA +20",
+                    new Color(118, 62, 42),
+                    new Color(253, 243, 218)
+            ),
+            new SeedDefinition(
+                    "global-especialista-distracoes",
+                    "Especialista em Distrações",
+                    "Virou o problema para resolver o problema.",
+                    "TRUQUE",
+                    new Color(138, 64, 34),
+                    new Color(252, 236, 196)
+            ),
+            new SeedDefinition(
+                    "global-virada-de-chave",
+                    "Virada de Chave",
+                    "Era um desastre. Agora é uma história de sucesso.",
+                    "VIRADA",
+                    new Color(162, 82, 28),
+                    new Color(255, 232, 168)
+            ),
+            new SeedDefinition(
+                    "global-matador-de-gigantes",
+                    "Matador de Gigantes",
+                    "Pequeno no nível, gigante no estrago.",
+                    "GIGANTE",
+                    new Color(130, 42, 30),
+                    new Color(250, 228, 192)
             )
     );
 
@@ -109,9 +143,19 @@ public class DefaultAchievementsSeeder implements ApplicationRunner {
     @Override
     public void run(ApplicationArguments args) {
         try {
-            Set<String> existingIds = achievementRepositoryPort.findByScope(Achievement.GLOBAL_SCOPE)
-                    .stream()
+            List<Achievement> existingGlobals = achievementRepositoryPort.findByScope(Achievement.GLOBAL_SCOPE);
+
+            int removedLegacyCount = 0;
+            for (Achievement existing : existingGlobals) {
+                if (LEGACY_OBSOLETE_IDS.contains(existing.id())) {
+                    achievementRepositoryPort.delete(existing);
+                    removedLegacyCount++;
+                }
+            }
+
+            Set<String> existingIds = existingGlobals.stream()
                     .map(Achievement::id)
+                    .filter(id -> !LEGACY_OBSOLETE_IDS.contains(id))
                     .collect(Collectors.toSet());
 
             int seededCount = 0;
@@ -120,7 +164,7 @@ public class DefaultAchievementsSeeder implements ApplicationRunner {
                     continue;
                 }
 
-                byte[] pngBytes = renderBadgePng(seed);
+                byte[] pngBytes = loadSeedArtworkPng(seed);
                 byte[] webpBytes = stickerConverterPort.convertToWebpSticker(pngBytes);
 
                 String originalUrl = mediaStoragePort.uploadMedia(
@@ -147,12 +191,26 @@ public class DefaultAchievementsSeeder implements ApplicationRunner {
                 seededCount++;
             }
 
-            if (seededCount > 0) {
-                log.info("DefaultAchievementsSeeder criou {} conquistas padrão GLOBAL.", seededCount);
+            if (removedLegacyCount > 0 || seededCount > 0) {
+                log.info(
+                        "DefaultAchievementsSeeder sincronizou catálogo GLOBAL: {} criadas, {} legadas removidas.",
+                        seededCount,
+                        removedLegacyCount
+                );
             }
         } catch (Exception ex) {
             log.warn("Não foi possível concluir o seed inicial de conquistas GLOBAL: {}", ex.getMessage());
         }
+    }
+
+    private static byte[] loadSeedArtworkPng(SeedDefinition seed) throws IOException {
+        ClassPathResource resource = new ClassPathResource("default-achievements/" + seed.id() + ".png");
+        if (resource.exists()) {
+            try (InputStream stream = resource.getInputStream()) {
+                return stream.readAllBytes();
+            }
+        }
+        return renderBadgePng(seed);
     }
 
     private static byte[] renderBadgePng(SeedDefinition seed) throws IOException {
@@ -175,7 +233,7 @@ public class DefaultAchievementsSeeder implements ApplicationRunner {
             drawCenteredText(g2d, seed.badgeLabel(), size / 2, 235);
 
             g2d.setColor(Color.WHITE);
-            g2d.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 34));
+            g2d.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 30));
             drawCenteredText(g2d, seed.title(), size / 2, 330);
         } finally {
             g2d.dispose();

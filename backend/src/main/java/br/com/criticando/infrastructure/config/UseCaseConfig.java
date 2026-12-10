@@ -81,9 +81,17 @@ public class UseCaseConfig {
     public ManageCampaignUseCase manageCampaignUseCase(
             CampaignRepositoryPort campaignRepositoryPort,
             ResolveWhatsappGroupInviteUseCase resolveWhatsappGroupInviteUseCase,
+            AchievementRepositoryPort achievementRepositoryPort,
+            TrophyRepositoryPort trophyRepositoryPort,
             Clock clock
     ) {
-        return new CampaignApplicationService(campaignRepositoryPort, resolveWhatsappGroupInviteUseCase, clock);
+        return new CampaignApplicationService(
+                campaignRepositoryPort,
+                resolveWhatsappGroupInviteUseCase,
+                achievementRepositoryPort,
+                trophyRepositoryPort,
+                clock
+        );
     }
 
     @Bean

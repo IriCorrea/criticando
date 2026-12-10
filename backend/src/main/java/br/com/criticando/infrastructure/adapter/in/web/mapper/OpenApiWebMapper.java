@@ -2,7 +2,9 @@ package br.com.criticando.infrastructure.adapter.in.web.mapper;
 
 import br.com.criticando.application.port.in.AwardTrophyUseCase.AwardTrophyCommand;
 import br.com.criticando.application.port.in.ManageAchievementUseCase.CreateAchievementCommand;
+import br.com.criticando.application.port.in.ManageAchievementUseCase.UpdateAchievementCommand;
 import br.com.criticando.application.port.in.ManageCampaignUseCase.CreateCampaignCommand;
+import br.com.criticando.application.port.in.ManageCampaignUseCase.UpdateCampaignCommand;
 import br.com.criticando.application.port.in.ProcessWhatsappCommandUseCase.IncomingWhatsappMessage;
 import br.com.criticando.application.port.in.ProcessWhatsappCommandUseCase.WhatsappCommandResult;
 import br.com.criticando.application.port.in.QueryPublicMuralUseCase.PublicMuralView;
@@ -20,6 +22,7 @@ import br.com.criticando.infrastructure.adapter.in.web.dto.CreateCampaignRequest
 import br.com.criticando.infrastructure.adapter.in.web.dto.PublicMuralResponse;
 import br.com.criticando.infrastructure.adapter.in.web.dto.ResolveWhatsappGroupInviteResponse;
 import br.com.criticando.infrastructure.adapter.in.web.dto.TrophyResponse;
+import br.com.criticando.infrastructure.adapter.in.web.dto.UpdateCampaignRequest;
 import br.com.criticando.infrastructure.adapter.in.web.dto.WhatsappGatewayStatus;
 import br.com.criticando.infrastructure.adapter.in.web.dto.WhatsappQrResponse;
 import br.com.criticando.infrastructure.adapter.in.web.dto.WhatsappStatusResponse;
@@ -41,6 +44,19 @@ public class OpenApiWebMapper {
 
     public CreateCampaignCommand toCreateCampaignCommand(CreateCampaignRequest request, String narratorEmail) {
         return new CreateCampaignCommand(
+                narratorEmail,
+                request.getName(),
+                request.getWhatsappTarget()
+        );
+    }
+
+    public UpdateCampaignCommand toUpdateCampaignCommand(
+            String campaignId,
+            UpdateCampaignRequest request,
+            String narratorEmail
+    ) {
+        return new UpdateCampaignCommand(
+                campaignId,
                 narratorEmail,
                 request.getName(),
                 request.getWhatsappTarget()
@@ -73,6 +89,28 @@ public class OpenApiWebMapper {
     ) {
         return new CreateAchievementCommand(
                 campaignId,
+                narratorEmail,
+                title,
+                description,
+                imageBytes,
+                contentType,
+                originalFilename
+        );
+    }
+
+    public UpdateAchievementCommand toUpdateAchievementCommand(
+            String campaignId,
+            String achievementId,
+            String narratorEmail,
+            String title,
+            String description,
+            byte[] imageBytes,
+            String contentType,
+            String originalFilename
+    ) {
+        return new UpdateAchievementCommand(
+                campaignId,
+                achievementId,
                 narratorEmail,
                 title,
                 description,

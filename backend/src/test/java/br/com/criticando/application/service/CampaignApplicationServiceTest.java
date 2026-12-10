@@ -215,4 +215,65 @@ class CampaignApplicationServiceTest {
         assertThatThrownBy(() -> service.getCampaignForNarrator("inexistente", "dono@gmail.com"))
                 .isInstanceOf(ResourceNotFoundException.class);
     }
+
+    @Test
+    @DisplayName("Deve atualizar nome e destino da campanha resolvendo link de convite para @g.us e preservando publicSlug")
+    void shouldUpdateCampaignResolvingInviteAndPreservingSlug() {
+        Campaign existing = Campaign.restore(
+                "c1", "dono@gmail.com", "Mesa Original", CampaignSlug.of("mesa-original-1111"), "111@g.us", NOW
+        );
+        String inviteUrl = "https://chat.whatsapp.com/UpdateCode123456";
+        when(campaignRepositoryPort.findById("c1")).thenReturn(Optional.of(existing));
+        when(resolveWhatsappGroupInviteUseCase.resolveGroupInvite(inviteUrl))
+                .thenReturn(new WhatsappGroupInviteResolution("120363777888999@g.us", "Grupo Novo", "UpdateCode123456", true));
+        when(campaignRepositoryPort.save(any(Campaign.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        Campaign updated = service.updateCampaign(new br.com.criticando.application.port.in.ManageCampaignUseCase.UpdateCampaignCommand(
+                "c1",
+                "dono@gmail.com",
+                "Mesa Atualizada",
+                inviteUrl
+        ));
+
+        assertThat(updated.id()).isEqualTo("c1");
+        assertThat(updated.name()).isEqualTo("Mesa Atualizada");
+        assertThat(updated.publicSlug()).isEqualTo(existing.publicSlug());
+        assertThat(updated.whatsappTarget()).isEqualTo("120363777888999@g.us");
+        verify(campaignRepositoryPort).save(updated);
+    }
+
+    @Test
+    @DisplayName("Deve excluir campanha removendo conquistas exclusivas e troféus associados após validar propriedade")
+    void shouldDeleteCampaignAndCascadeAssociatedRecords() {
+        br.com.criticando.application.port.out.AchievementRepositoryPort achievementRepo =
+                org.mockito.Mockito.mock(br.com.criticando.application.port.out.AchievementRepositoryPort.class);
+        br.com.criticando.application.port.out.TrophyRepositoryPort trophyRepo =
+                org.mockito.Mockito.mock(br.com.criticando.application.port.out.TrophyRepositoryPort.class);
+        CampaignApplicationService fullService = new CampaignApplicationService(
+                campaignRepositoryPort,
+                resolveWhatsappGroupInviteUseCase,
+                achievementRepo,
+                trophyRepo,
+                Clock.fixed(NOW, ZoneOffset.UTC)
+        );
+
+        Campaign existing = Campaign.restore(
+                "c1", "dono@gmail.com", "Mesa", CampaignSlug.of("mesa-1111"), "111@g.us", NOW
+        );
+        br.com.criticando.domain.model.Achievement customAchievement = br.com.criticando.domain.model.Achievement.createForCampaign(
+                "ach-1", "c1", "Custom", "Desc", "https://orig.png", "https://sticker.webp", "dono@gmail.com"
+        );
+        when(campaignRepositoryPort.findById("c1")).thenReturn(Optional.of(existing));
+        when(achievementRepo.findByScope("campaign:c1")).thenReturn(List.of(customAchievement));
+
+        assertThatThrownBy(() -> fullService.deleteCampaign("c1", "intruso@gmail.com"))
+                .isInstanceOf(UnauthorizedCampaignAccessException.class);
+        verify(campaignRepositoryPort, never()).delete(any());
+
+        fullService.deleteCampaign("c1", "dono@gmail.com");
+
+        verify(achievementRepo).delete(customAchievement);
+        verify(trophyRepo).deleteByCampaignId("c1");
+        verify(campaignRepositoryPort).delete(existing);
+    }
 }

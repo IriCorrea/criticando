@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import type { AchievementResponse } from "../api/client";
-import { PlusIcon, SearchIcon, SendIcon } from "./Icons";
+import { EditIcon, PlusIcon, SearchIcon, SendIcon } from "./Icons";
 import { StickerThumbnail } from "./StickerThumbnail";
 
 export type AchievementTab = "GLOBAL" | "CAMPAIGN";
@@ -14,6 +14,7 @@ interface AchievementCatalogProps {
   onTabChange: (tab: AchievementTab) => void;
   onSelectAchievement: (achievement: AchievementResponse) => void;
   onQuickSendSelect: (achievement: AchievementResponse) => void;
+  onEditAchievement: (achievement: AchievementResponse) => void;
   onOpenCreateModal: () => void;
   onRetry: () => void;
 }
@@ -35,6 +36,7 @@ export function AchievementCatalog({
   onTabChange,
   onSelectAchievement,
   onQuickSendSelect,
+  onEditAchievement,
   onOpenCreateModal,
   onRetry,
 }: AchievementCatalogProps) {
@@ -275,18 +277,33 @@ export function AchievementCatalog({
                   </span>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    onQuickSendSelect(achievement);
-                  }}
-                  aria-label={`Preparar envio de ${achievement.title}`}
-                  title={`Selecionar "${achievement.title}" no Disparo rápido`}
-                  className="inline-flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-[8px] text-accent transition-colors hover:bg-parchment/80"
-                >
-                  <SendIcon className="h-[18px] w-[18px]" />
-                </button>
+                <div className="flex shrink-0 items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onEditAchievement(achievement);
+                    }}
+                    aria-label={`Editar conquista ${achievement.title}`}
+                    title={`Editar "${achievement.title}"`}
+                    className="inline-flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-[8px] text-subtle transition-colors hover:bg-parchment/80 hover:text-accent"
+                  >
+                    <EditIcon className="h-[18px] w-[18px]" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onQuickSendSelect(achievement);
+                    }}
+                    aria-label={`Preparar envio de ${achievement.title}`}
+                    title={`Selecionar "${achievement.title}" no Disparo rápido`}
+                    className="inline-flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-[8px] text-accent transition-colors hover:bg-parchment/80"
+                  >
+                    <SendIcon className="h-[18px] w-[18px]" />
+                  </button>
+                </div>
               </article>
             );
           })}

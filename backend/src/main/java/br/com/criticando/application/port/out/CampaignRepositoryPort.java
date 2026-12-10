@@ -16,4 +16,6 @@ public interface CampaignRepositoryPort {
     Optional<Campaign> findByPublicSlug(String publicSlug);
 
     Optional<Campaign> findByWhatsappTarget(String whatsappTarget);
+
+    void delete(Campaign campaign);
 }

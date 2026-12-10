@@ -18,6 +18,7 @@ public record Achievement(
     public static final String GLOBAL_SCOPE = "GLOBAL";
     public static final String SYSTEM_CREATOR = "SYSTEM";
     public static final String CAMPAIGN_SCOPE_PREFIX = "campaign:";
+    public static final String OVERRIDE_SEPARATOR = "__override__";
 
     private static final int MAX_TITLE_LENGTH = 120;
     private static final int MAX_DESCRIPTION_LENGTH = 500;
@@ -45,6 +46,12 @@ public record Achievement(
     public static String campaignScope(String campaignId) {
         String cleanCampaignId = requireNonBlank(campaignId, "O identificador da campanha é obrigatório para o escopo.");
         return CAMPAIGN_SCOPE_PREFIX + cleanCampaignId;
+    }
+
+    public static String campaignOverrideId(String globalAchievementId, String campaignId) {
+        String cleanGlobalId = requireNonBlank(globalAchievementId, "O identificador da conquista padrão é obrigatório.");
+        String cleanCampaignId = requireNonBlank(campaignId, "O identificador da campanha é obrigatório.");
+        return cleanGlobalId + OVERRIDE_SEPARATOR + cleanCampaignId;
     }
 
     public static Achievement createGlobal(
@@ -115,8 +122,32 @@ public record Achievement(
         return new Achievement(id, scope, title, description, originalImageUrl, stickerWebpUrl, createdBy);
     }
 
+    public Achievement withUpdates(
+            String newTitle,
+            String newDescription,
+            String newOriginalImageUrl,
+            String newStickerWebpUrl
+    ) {
+        return new Achievement(
+                this.id,
+                this.scope,
+                newTitle,
+                newDescription,
+                newOriginalImageUrl,
+                newStickerWebpUrl,
+                this.createdBy
+        );
+    }
+
     public boolean isGlobal() {
         return GLOBAL_SCOPE.equals(this.scope);
+    }
+
+    public boolean belongsToCampaign(String campaignId) {
+        if (campaignId == null || campaignId.isBlank()) {
+            return false;
+        }
+        return campaignScope(campaignId).equals(this.scope);
     }
 
     public boolean isAvailableForCampaign(String campaignId) {
@@ -124,6 +155,17 @@ public record Achievement(
             return false;
         }
         return isGlobal() || campaignScope(campaignId).equals(this.scope);
+    }
+
+    public java.util.Optional<String> overriddenGlobalAchievementId(String campaignId) {
+        if (!belongsToCampaign(campaignId)) {
+            return java.util.Optional.empty();
+        }
+        String suffix = OVERRIDE_SEPARATOR + campaignId.trim();
+        if (this.id.endsWith(suffix) && this.id.length() > suffix.length()) {
+            return java.util.Optional.of(this.id.substring(0, this.id.length() - suffix.length()));
+        }
+        return java.util.Optional.empty();
     }
 
     private static String validateScope(String rawScope) {

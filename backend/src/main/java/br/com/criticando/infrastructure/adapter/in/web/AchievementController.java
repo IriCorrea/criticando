@@ -63,9 +63,45 @@ public class AchievementController implements AchievementsApi {
         return ResponseEntity.ok(mapper.toAchievementResponseList(achievements));
     }
 
+    @Override
+    public ResponseEntity<AchievementResponse> updateCampaignAchievement(
+            String campaignId,
+            String achievementId,
+            String title,
+            String description,
+            MultipartFile image
+    ) {
+        String narratorEmail = narratorProvider.getCurrentNarratorEmail();
+        byte[] imageBytes = extractOptionalBytes(image);
+        Achievement updated = manageAchievementUseCase.updateAchievement(
+                mapper.toUpdateAchievementCommand(
+                        campaignId,
+                        achievementId,
+                        narratorEmail,
+                        title,
+                        description,
+                        imageBytes,
+                        imageBytes != null && image != null ? image.getContentType() : null,
+                        imageBytes != null && image != null ? image.getOriginalFilename() : null
+                )
+        );
+        return ResponseEntity.ok(mapper.toAchievementResponse(updated));
+    }
+
     private static byte[] extractBytes(MultipartFile file) {
         if (file == null || file.isEmpty()) {
             throw new DomainException("O arquivo de imagem da conquista é obrigatório.");
+        }
+        try {
+            return file.getBytes();
+        } catch (IOException ex) {
+            throw new DomainException("Não foi possível ler o arquivo de imagem enviado.", ex);
+        }
+    }
+
+    private static byte[] extractOptionalBytes(MultipartFile file) {
+        if (file == null || file.isEmpty()) {
+            return null;
         }
         try {
             return file.getBytes();

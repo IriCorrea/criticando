@@ -43,4 +43,11 @@ public class InMemoryCampaignRepositoryAdapter implements CampaignRepositoryPort
                 .filter(c -> c.whatsappTarget().equals(whatsappTarget))
                 .findFirst();
     }
+
+    @Override
+    public void delete(Campaign campaign) {
+        if (campaign != null) {
+            storage.remove(campaign.id());
+        }
+    }
 }

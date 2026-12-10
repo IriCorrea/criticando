@@ -41,9 +41,11 @@ import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -187,11 +189,15 @@ class SecurityAndControllersIntegrationTest {
         String campaignId = createdCampaign.get("id").asText();
         String publicSlug = createdCampaign.get("publicSlug").asText();
 
-        // 5. Listar conquistas disponíveis (inclui conquistas GLOBAL semeadas pelo DefaultAchievementsSeeder)
+        // 5. Listar conquistas disponíveis (inclui as 8 conquistas GLOBAL do Figma semeadas pelo DefaultAchievementsSeeder)
         mockMvc.perform(get("/api/admin/campaigns/{campaignId}/achievements", campaignId)
                         .with(jwt().jwt(j -> j.claim("email", "narrador@rpg.com"))))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.length()").value(5));
+                .andExpect(jsonPath("$.length()").value(8))
+                .andExpect(jsonPath("$[0].id").value("global-falha-critica-4k"))
+                .andExpect(jsonPath("$[0].title").value("Falha Crítica em 4K"))
+                .andExpect(jsonPath("$[7].id").value("global-matador-de-gigantes"))
+                .andExpect(jsonPath("$[7].title").value("Matador de Gigantes"));
 
         // 6. Criar conquista customizada via multipart/form-data (conversão real PNG -> WebP 512x512)
         MockMultipartFile imagePart = new MockMultipartFile(
@@ -355,6 +361,65 @@ class SecurityAndControllersIntegrationTest {
                         .with(jwt().jwt(j -> j.claim("email", "narrador@rpg.com"))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(2));
+
+        // 16. Editar campanha existente (atualiza nome e destino preservando publicSlug)
+        mockMvc.perform(put("/api/admin/campaigns/{campaignId}", campaignId)
+                        .with(jwt().jwt(j -> j.claim("email", "narrador@rpg.com")))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "name": "Crônicas de Baróvia — Arco II",
+                                  "whatsappTarget": "120363999111222@g.us"
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(campaignId))
+                .andExpect(jsonPath("$.name").value("Crônicas de Baróvia — Arco II"))
+                .andExpect(jsonPath("$.publicSlug").value(publicSlug))
+                .andExpect(jsonPath("$.whatsappTarget").value("120363999111222@g.us"));
+
+        // 17. Editar conquista customizada (sem reenviar imagem) e personalizar conquista padrão GLOBAL
+        mockMvc.perform(multipart(org.springframework.http.HttpMethod.PUT,
+                        "/api/admin/campaigns/{campaignId}/achievements/{achievementId}", campaignId, customAchievementId)
+                        .param("title", "Caçador de Vampiros Lendário")
+                        .param("description", "Encerrou a maldição de Baróvia.")
+                        .with(jwt().jwt(j -> j.claim("email", "narrador@rpg.com"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(customAchievementId))
+                .andExpect(jsonPath("$.title").value("Caçador de Vampiros Lendário"));
+
+        mockMvc.perform(multipart(org.springframework.http.HttpMethod.PUT,
+                        "/api/admin/campaigns/{campaignId}/achievements/{achievementId}", campaignId, "global-falha-critica-4k")
+                        .param("title", "Falha Crítica em 8K")
+                        .param("description", "Até o escudo do mestre rachou.")
+                        .with(jwt().jwt(j -> j.claim("email", "narrador@rpg.com"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value("global-falha-critica-4k__override__" + campaignId))
+                .andExpect(jsonPath("$.scope").value("campaign:" + campaignId))
+                .andExpect(jsonPath("$.title").value("Falha Crítica em 8K"));
+
+        // Catálogo continua com 9 itens (7 padrão restantes + 1 customizada + 1 override da padrão, sem duplicata)
+        mockMvc.perform(get("/api/admin/campaigns/{campaignId}/achievements", campaignId)
+                        .with(jwt().jwt(j -> j.claim("email", "narrador@rpg.com"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(9));
+
+        // 18. Excluir campanha (outro narrador -> 403; dono -> 204; mural público -> 404)
+        mockMvc.perform(delete("/api/admin/campaigns/{campaignId}", campaignId)
+                        .with(jwt().jwt(j -> j.claim("email", "intruso@rpg.com"))))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(delete("/api/admin/campaigns/{campaignId}", campaignId)
+                        .with(jwt().jwt(j -> j.claim("email", "narrador@rpg.com"))))
+                .andExpect(status().isNoContent());
+
+        mockMvc.perform(get("/api/admin/campaigns")
+                        .with(jwt().jwt(j -> j.claim("email", "narrador@rpg.com"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1));
+
+        mockMvc.perform(get("/api/public/mural/{publicSlug}", publicSlug))
+                .andExpect(status().isNotFound());
     }
 
     private static byte[] generateSamplePngBytes() throws Exception {

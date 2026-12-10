@@ -29,4 +29,11 @@ public class InMemoryAchievementRepositoryAdapter implements AchievementReposito
                 .filter(a -> a.scope().equals(scope))
                 .toList();
     }
+
+    @Override
+    public void delete(Achievement achievement) {
+        if (achievement != null) {
+            storage.remove(achievement.id());
+        }
+    }
 }

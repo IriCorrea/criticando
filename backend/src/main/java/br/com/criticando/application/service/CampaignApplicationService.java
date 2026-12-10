@@ -2,10 +2,13 @@ package br.com.criticando.application.service;
 
 import br.com.criticando.application.port.in.ManageCampaignUseCase;
 import br.com.criticando.application.port.in.ResolveWhatsappGroupInviteUseCase;
+import br.com.criticando.application.port.out.AchievementRepositoryPort;
 import br.com.criticando.application.port.out.CampaignRepositoryPort;
+import br.com.criticando.application.port.out.TrophyRepositoryPort;
 import br.com.criticando.application.port.out.WhatsappGatewayPort;
 import br.com.criticando.domain.exception.DomainException;
 import br.com.criticando.domain.exception.ResourceNotFoundException;
+import br.com.criticando.domain.model.Achievement;
 import br.com.criticando.domain.model.Campaign;
 import br.com.criticando.domain.model.CampaignSlug;
 import br.com.criticando.domain.model.WhatsappGroupInviteResolution;
@@ -29,14 +32,16 @@ public class CampaignApplicationService implements ManageCampaignUseCase {
 
     private final CampaignRepositoryPort campaignRepositoryPort;
     private final ResolveWhatsappGroupInviteUseCase resolveWhatsappGroupInviteUseCase;
+    private final AchievementRepositoryPort achievementRepositoryPort;
+    private final TrophyRepositoryPort trophyRepositoryPort;
     private final Clock clock;
 
     public CampaignApplicationService(CampaignRepositoryPort campaignRepositoryPort) {
-        this(campaignRepositoryPort, (ResolveWhatsappGroupInviteUseCase) null, Clock.systemUTC());
+        this(campaignRepositoryPort, (ResolveWhatsappGroupInviteUseCase) null, null, null, Clock.systemUTC());
     }
 
     public CampaignApplicationService(CampaignRepositoryPort campaignRepositoryPort, Clock clock) {
-        this(campaignRepositoryPort, (ResolveWhatsappGroupInviteUseCase) null, clock);
+        this(campaignRepositoryPort, (ResolveWhatsappGroupInviteUseCase) null, null, null, clock);
     }
 
     public CampaignApplicationService(
@@ -47,6 +52,8 @@ public class CampaignApplicationService implements ManageCampaignUseCase {
         this(
                 campaignRepositoryPort,
                 whatsappGatewayPort != null ? whatsappGatewayPort::resolveGroupInvite : null,
+                null,
+                null,
                 clock
         );
     }
@@ -56,8 +63,20 @@ public class CampaignApplicationService implements ManageCampaignUseCase {
             ResolveWhatsappGroupInviteUseCase resolveWhatsappGroupInviteUseCase,
             Clock clock
     ) {
+        this(campaignRepositoryPort, resolveWhatsappGroupInviteUseCase, null, null, clock);
+    }
+
+    public CampaignApplicationService(
+            CampaignRepositoryPort campaignRepositoryPort,
+            ResolveWhatsappGroupInviteUseCase resolveWhatsappGroupInviteUseCase,
+            AchievementRepositoryPort achievementRepositoryPort,
+            TrophyRepositoryPort trophyRepositoryPort,
+            Clock clock
+    ) {
         this.campaignRepositoryPort = Objects.requireNonNull(campaignRepositoryPort, "campaignRepositoryPort é obrigatório.");
         this.resolveWhatsappGroupInviteUseCase = resolveWhatsappGroupInviteUseCase;
+        this.achievementRepositoryPort = achievementRepositoryPort;
+        this.trophyRepositoryPort = trophyRepositoryPort;
         this.clock = Objects.requireNonNull(clock, "clock é obrigatório.");
     }
 
@@ -94,6 +113,38 @@ public class CampaignApplicationService implements ManageCampaignUseCase {
         }
 
         return campaignRepositoryPort.save(candidate);
+    }
+
+    @Override
+    public Campaign updateCampaign(UpdateCampaignCommand command) {
+        if (command == null) {
+            throw new DomainException("Os dados para atualização da campanha são obrigatórios.");
+        }
+
+        Campaign existing = getCampaignForNarrator(command.campaignId(), command.narratorEmail());
+        String resolvedTarget = resolveWhatsappTargetIfInvite(command.whatsappTarget());
+        Campaign updated = existing.withUpdates(command.name(), resolvedTarget);
+        return campaignRepositoryPort.save(updated);
+    }
+
+    @Override
+    public void deleteCampaign(String campaignId, String narratorEmail) {
+        Campaign existing = getCampaignForNarrator(campaignId, narratorEmail);
+
+        if (achievementRepositoryPort != null) {
+            List<Achievement> campaignAchievements = achievementRepositoryPort.findByScope(
+                    Achievement.campaignScope(existing.id())
+            );
+            for (Achievement achievement : campaignAchievements) {
+                achievementRepositoryPort.delete(achievement);
+            }
+        }
+
+        if (trophyRepositoryPort != null) {
+            trophyRepositoryPort.deleteByCampaignId(existing.id());
+        }
+
+        campaignRepositoryPort.delete(existing);
     }
 
     private String resolveWhatsappTargetIfInvite(String rawTarget) {
