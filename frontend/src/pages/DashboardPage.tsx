@@ -14,12 +14,14 @@ import type {
 import { useSession } from "../auth/SessionContext";
 import { AchievementCatalog } from "../components/AchievementCatalog";
 import type { AchievementTab } from "../components/AchievementCatalog";
+import { CampaignSettingsModal } from "../components/CampaignSettingsModal";
 import {
   AlertCircleIcon,
   CheckIcon,
   ChevronDownIcon,
   ExternalLinkIcon,
   PlusIcon,
+  SettingsIcon,
 } from "../components/Icons";
 import { NewAchievementModal } from "../components/NewAchievementModal";
 import { NewCampaignModal } from "../components/NewCampaignModal";
@@ -66,6 +68,10 @@ export function DashboardPage() {
   // Modals & UI feedback
   const [campaignModalOpen, setCampaignModalOpen] = useState(false);
   const [achievementModalOpen, setAchievementModalOpen] = useState(false);
+  const [campaignSettingsModalOpen, setCampaignSettingsModalOpen] = useState(false);
+  const [editingAchievement, setEditingAchievement] = useState<AchievementResponse | null>(
+    null,
+  );
   const [copiedMuralLink, setCopiedMuralLink] = useState(false);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
 
@@ -245,6 +251,28 @@ export function DashboardPage() {
     setSelectedAchievementId(created.id);
     setActiveTab("CAMPAIGN");
     setAchievementModalOpen(false);
+  }
+
+  function handleAchievementUpdated(updated: AchievementResponse) {
+    setEditingAchievement(null);
+    setSelectedAchievementId(updated.id);
+    setActiveTab(updated.scope === "GLOBAL" ? "GLOBAL" : "CAMPAIGN");
+    void loadAchievements();
+  }
+
+  function handleCampaignUpdated(updated: CampaignResponse) {
+    setCampaigns((previous) =>
+      previous.map((item) => (item.id === updated.id ? updated : item)),
+    );
+    setCampaignSettingsModalOpen(false);
+  }
+
+  function handleCampaignDeleted(deletedId: string) {
+    const remaining = campaigns.filter((item) => item.id !== deletedId);
+    setCampaigns(remaining);
+    setSelectedCampaignId(remaining[0]?.id ?? null);
+    setSelectedAchievementId(null);
+    setCampaignSettingsModalOpen(false);
   }
 
   function handleTrophyAwarded(trophy: TrophyResponse) {
@@ -575,6 +603,7 @@ export function DashboardPage() {
               onTabChange={setActiveTab}
               onSelectAchievement={(item) => setSelectedAchievementId(item.id)}
               onQuickSendSelect={handleQuickSendSelect}
+              onEditAchievement={(item) => setEditingAchievement(item)}
               onOpenCreateModal={() => setAchievementModalOpen(true)}
               onRetry={() => void loadAchievements()}
             />
@@ -586,15 +615,28 @@ export function DashboardPage() {
       <footer className="mx-auto flex w-full max-w-[1440px] flex-col items-start justify-between gap-3 px-5 py-6 text-[12px] font-normal leading-[18px] sm:flex-row sm:items-center md:px-8 md:py-8">
         <p className="text-subtle">Criticando · Cada mesa tem suas lendas.</p>
         {selectedCampaign && (
-          <Link
-            to={`/mural/${selectedCampaign.publicSlug}`}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-1 text-accent transition-opacity hover:opacity-80"
-          >
-            <span>Mural público</span>
-            <ExternalLinkIcon className="h-3.5 w-3.5" />
-          </Link>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <Link
+              to={`/mural/${selectedCampaign.publicSlug}`}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 text-accent transition-opacity hover:opacity-80"
+            >
+              <span>Mural público</span>
+              <ExternalLinkIcon className="h-3.5 w-3.5" />
+            </Link>
+            <span aria-hidden="true" className="text-subtle">
+              ·
+            </span>
+            <button
+              type="button"
+              onClick={() => setCampaignSettingsModalOpen(true)}
+              className="inline-flex items-center gap-1 text-accent transition-opacity hover:opacity-80"
+            >
+              <SettingsIcon className="h-3.5 w-3.5" />
+              <span>Configurações da campanha</span>
+            </button>
+          </div>
         )}
       </footer>
 
@@ -608,6 +650,18 @@ export function DashboardPage() {
         />
       )}
 
+      {campaignSettingsModalOpen && token && selectedCampaign && (
+        <CampaignSettingsModal
+          key={selectedCampaign.id}
+          token={token}
+          campaign={selectedCampaign}
+          onClose={() => setCampaignSettingsModalOpen(false)}
+          onUpdated={handleCampaignUpdated}
+          onDeleted={handleCampaignDeleted}
+          onUnauthorized={handleUnauthorized}
+        />
+      )}
+
       {achievementModalOpen && token && selectedCampaign && (
         <NewAchievementModal
           token={token}
@@ -615,6 +669,19 @@ export function DashboardPage() {
           campaignName={selectedCampaign.name}
           onClose={() => setAchievementModalOpen(false)}
           onCreated={handleAchievementCreated}
+          onUnauthorized={handleUnauthorized}
+        />
+      )}
+
+      {editingAchievement && token && selectedCampaign && (
+        <NewAchievementModal
+          key={editingAchievement.id}
+          token={token}
+          campaignId={selectedCampaign.id}
+          campaignName={selectedCampaign.name}
+          initialAchievement={editingAchievement}
+          onClose={() => setEditingAchievement(null)}
+          onUpdated={handleAchievementUpdated}
           onUnauthorized={handleUnauthorized}
         />
       )}

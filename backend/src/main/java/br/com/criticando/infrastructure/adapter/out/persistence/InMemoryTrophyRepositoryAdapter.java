@@ -37,4 +37,12 @@ public class InMemoryTrophyRepositoryAdapter implements TrophyRepositoryPort {
                 .filter(t -> t.campaignId().equals(campaignId))
                 .toList();
     }
+
+    @Override
+    public void deleteByCampaignId(String campaignId) {
+        if (campaignId == null) {
+            return;
+        }
+        storage.entrySet().removeIf(entry -> entry.getValue().campaignId().equals(campaignId));
+    }
 }

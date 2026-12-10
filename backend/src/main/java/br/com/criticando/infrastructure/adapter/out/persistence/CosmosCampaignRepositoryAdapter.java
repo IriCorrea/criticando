@@ -5,6 +5,7 @@ import br.com.criticando.domain.model.Campaign;
 import br.com.criticando.infrastructure.adapter.out.persistence.document.CampaignDocument;
 import br.com.criticando.infrastructure.adapter.out.persistence.mapper.CosmosPersistenceMapper;
 import com.azure.cosmos.CosmosContainer;
+import com.azure.cosmos.CosmosException;
 import com.azure.cosmos.models.CosmosItemRequestOptions;
 import com.azure.cosmos.models.CosmosItemResponse;
 import com.azure.cosmos.models.CosmosQueryRequestOptions;
@@ -17,6 +18,8 @@ import java.util.Objects;
 import java.util.Optional;
 
 public class CosmosCampaignRepositoryAdapter implements CampaignRepositoryPort {
+
+    private static final int HTTP_NOT_FOUND = 404;
 
     private final CosmosContainer container;
     private final CosmosPersistenceMapper mapper;
@@ -86,5 +89,23 @@ public class CosmosCampaignRepositoryAdapter implements CampaignRepositoryPort {
                 .stream()
                 .findFirst()
                 .map(mapper::toDomain);
+    }
+
+    @Override
+    public void delete(Campaign campaign) {
+        if (campaign == null) {
+            return;
+        }
+        try {
+            container.deleteItem(
+                    campaign.id(),
+                    new PartitionKey(campaign.narratorEmail()),
+                    new CosmosItemRequestOptions()
+            );
+        } catch (CosmosException ex) {
+            if (ex.getStatusCode() != HTTP_NOT_FOUND) {
+                throw ex;
+            }
+        }
     }
 }

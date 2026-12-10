@@ -159,4 +159,93 @@ class AchievementApplicationServiceTest {
 
         verifyNoInteractions(stickerConverterPort, mediaStoragePort);
     }
+
+    @Test
+    @DisplayName("Deve editar conquista customizada sem exigir nova imagem preservando URLs atuais")
+    void shouldUpdateCustomAchievementWithoutReplacingImage() {
+        Achievement custom = Achievement.createForCampaign(
+                "ach-custom-1",
+                "camp-1",
+                "Título Antigo",
+                "Descrição antiga.",
+                "https://blob.example/orig-old.png",
+                "https://blob.example/sticker-old.webp",
+                "narrador@gmail.com"
+        );
+
+        when(campaignRepositoryPort.findById("camp-1")).thenReturn(Optional.of(campaign));
+        when(achievementRepositoryPort.findById("ach-custom-1")).thenReturn(Optional.of(custom));
+        when(achievementRepositoryPort.save(any(Achievement.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        Achievement updated = service.updateAchievement(
+                new br.com.criticando.application.port.in.ManageAchievementUseCase.UpdateAchievementCommand(
+                        "camp-1",
+                        "ach-custom-1",
+                        "narrador@gmail.com",
+                        "Título Novo",
+                        "Descrição atualizada.",
+                        null,
+                        null,
+                        null
+                )
+        );
+
+        assertThat(updated.id()).isEqualTo("ach-custom-1");
+        assertThat(updated.scope()).isEqualTo("campaign:camp-1");
+        assertThat(updated.title()).isEqualTo("Título Novo");
+        assertThat(updated.description()).isEqualTo("Descrição atualizada.");
+        assertThat(updated.originalImageUrl()).isEqualTo("https://blob.example/orig-old.png");
+        assertThat(updated.stickerWebpUrl()).isEqualTo("https://blob.example/sticker-old.webp");
+        verifyNoInteractions(stickerConverterPort, mediaStoragePort);
+    }
+
+    @Test
+    @DisplayName("Deve personalizar conquista GLOBAL criando override no escopo da campanha e ocultando a original na listagem")
+    void shouldCustomizeGlobalAchievementAsCampaignOverrideAndHideOriginalInCatalog() {
+        Achievement global = Achievement.restore(
+                "global-falha-critica-4k",
+                Achievement.GLOBAL_SCOPE,
+                "Falha Crítica em 4K",
+                "Errou tão bonito que até os dados sentiram vergonha.",
+                "https://blob.example/orig-4k.png",
+                "https://blob.example/sticker-4k.webp",
+                Achievement.SYSTEM_CREATOR
+        );
+
+        byte[] newPng = "new-png".getBytes(StandardCharsets.UTF_8);
+        byte[] newWebp = "new-webp".getBytes(StandardCharsets.UTF_8);
+
+        when(campaignRepositoryPort.findById("camp-1")).thenReturn(Optional.of(campaign));
+        when(achievementRepositoryPort.findById("global-falha-critica-4k")).thenReturn(Optional.of(global));
+        when(stickerConverterPort.convertToWebpSticker(newPng)).thenReturn(newWebp);
+        when(mediaStoragePort.uploadMedia(argThat(n -> n != null && n.startsWith("orig-")), eq(newPng), eq("image/png")))
+                .thenReturn("https://blob.example/orig-new.png");
+        when(mediaStoragePort.uploadMedia(argThat(n -> n != null && n.startsWith("sticker-")), eq(newWebp), eq("image/webp")))
+                .thenReturn("https://blob.example/sticker-new.webp");
+        when(achievementRepositoryPort.save(any(Achievement.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        Achievement override = service.updateAchievement(
+                new br.com.criticando.application.port.in.ManageAchievementUseCase.UpdateAchievementCommand(
+                        "camp-1",
+                        "global-falha-critica-4k",
+                        "narrador@gmail.com",
+                        "Falha Crítica da Taverna",
+                        "Quebrou o balcão com 1 natural.",
+                        newPng,
+                        "image/png",
+                        "taverna.png"
+                )
+        );
+
+        assertThat(override.id()).isEqualTo("global-falha-critica-4k__override__camp-1");
+        assertThat(override.scope()).isEqualTo("campaign:camp-1");
+        assertThat(override.originalImageUrl()).isEqualTo("https://blob.example/orig-new.png");
+        assertThat(override.stickerWebpUrl()).isEqualTo("https://blob.example/sticker-new.webp");
+
+        when(achievementRepositoryPort.findByScope(Achievement.GLOBAL_SCOPE)).thenReturn(List.of(global));
+        when(achievementRepositoryPort.findByScope("campaign:camp-1")).thenReturn(List.of(override));
+
+        List<Achievement> catalog = service.listAvailableForCampaign("camp-1", "narrador@gmail.com");
+        assertThat(catalog).containsExactly(override);
+    }
 }

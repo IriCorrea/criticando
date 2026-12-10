@@ -12,4 +12,6 @@ public interface AchievementRepositoryPort {
     Optional<Achievement> findById(String achievementId);
 
     List<Achievement> findByScope(String scope);
+
+    void delete(Achievement achievement);
 }

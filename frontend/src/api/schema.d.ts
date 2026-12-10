@@ -102,6 +102,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/campaigns/{campaignId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Atualiza nome e destino do WhatsApp de uma campanha existente
+         * @description Atualiza o nome e/ou destino de WhatsApp (link/código de convite resolvido para @g.us ou JID direto) da campanha do narrador autenticado. O publicSlug é preservado para não quebrar links do mural já compartilhados.
+         */
+        put: operations["updateCampaign"];
+        post?: never;
+        /**
+         * Exclui uma campanha existente do narrador autenticado
+         * @description Remove a campanha, suas conquistas exclusivas (escopo campaign:<campaignId>) e o histórico de troféus associado.
+         */
+        delete: operations["deleteCampaign"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/campaigns/{campaignId}/achievements": {
         parameters: {
             query?: never;
@@ -117,6 +141,26 @@ export interface paths {
          * @description Recebe título, descrição e imagem (PNG/JPG), converte para Sticker WebP 512x512 e persiste originalImageUrl e stickerWebpUrl no Blob Storage.
          */
         post: operations["createCampaignAchievement"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/campaigns/{campaignId}/achievements/{achievementId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Edita uma conquista da campanha ou personaliza uma conquista padrão para a campanha
+         * @description Atualiza título, descrição e opcionalmente a imagem (convertendo para Sticker WebP 512x512). Quando a conquista original for GLOBAL, cria ou atualiza uma versão personalizada no escopo da campanha sem alterar o catálogo padrão de outras campanhas.
+         */
+        put: operations["updateCampaignAchievement"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -241,6 +285,18 @@ export interface components {
             /**
              * @description Link de convite do grupo (https://chat.whatsapp.com/...), código de convite, JID do grupo (@g.us) ou número de destino no WhatsApp
              * @example https://chat.whatsapp.com/AbCdEf1234567890
+             * @example 120363044918273645@g.us
+             */
+            whatsappTarget: string;
+        };
+        UpdateCampaignRequest: {
+            /**
+             * @description Novo nome da campanha de RPG
+             * @example A Maldição de Strahd — Temporada 2
+             */
+            name: string;
+            /**
+             * @description Novo link de convite do grupo (https://chat.whatsapp.com/...), código de convite, JID do grupo (@g.us) ou número de destino no WhatsApp
              * @example 120363044918273645@g.us
              */
             whatsappTarget: string;
@@ -455,6 +511,8 @@ export interface components {
     parameters: {
         /** @description Identificador único da campanha */
         CampaignIdParam: string;
+        /** @description Identificador único da conquista */
+        AchievementIdParam: string;
     };
     requestBodies: never;
     headers: never;
@@ -609,6 +667,62 @@ export interface operations {
             403: components["responses"]["ForbiddenError"];
         };
     };
+    updateCampaign: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Identificador único da campanha */
+                campaignId: components["parameters"]["CampaignIdParam"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateCampaignRequest"];
+            };
+        };
+        responses: {
+            /** @description Campanha atualizada com sucesso */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CampaignResponse"];
+                };
+            };
+            400: components["responses"]["BadRequestError"];
+            401: components["responses"]["UnauthorizedError"];
+            403: components["responses"]["ForbiddenError"];
+            404: components["responses"]["NotFoundError"];
+            409: components["responses"]["ConflictError"];
+        };
+    };
+    deleteCampaign: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Identificador único da campanha */
+                campaignId: components["parameters"]["CampaignIdParam"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Campanha excluída com sucesso */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["UnauthorizedError"];
+            403: components["responses"]["ForbiddenError"];
+            404: components["responses"]["NotFoundError"];
+        };
+    };
     listCampaignAchievements: {
         parameters: {
             query?: never;
@@ -663,6 +777,49 @@ export interface operations {
         responses: {
             /** @description Conquista customizada criada com sucesso */
             201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AchievementResponse"];
+                };
+            };
+            400: components["responses"]["BadRequestError"];
+            401: components["responses"]["UnauthorizedError"];
+            403: components["responses"]["ForbiddenError"];
+            404: components["responses"]["NotFoundError"];
+        };
+    };
+    updateCampaignAchievement: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Identificador único da campanha */
+                campaignId: components["parameters"]["CampaignIdParam"];
+                /** @description Identificador único da conquista */
+                achievementId: components["parameters"]["AchievementIdParam"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": {
+                    /** @description Novo título da conquista */
+                    title: string;
+                    /** @description Nova descrição narrativa da conquista */
+                    description: string;
+                    /**
+                     * Format: binary
+                     * @description Nova imagem opcional da conquista (WebP, PNG ou JPG)
+                     */
+                    image?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Conquista atualizada com sucesso */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };

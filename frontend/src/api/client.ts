@@ -11,6 +11,7 @@ export type WhatsappStatus =
   paths["/api/admin/whatsapp/status"]["get"]["responses"][200]["content"]["application/json"];
 export type CampaignResponse = components["schemas"]["CampaignResponse"];
 export type CreateCampaignRequest = components["schemas"]["CreateCampaignRequest"];
+export type UpdateCampaignRequest = components["schemas"]["UpdateCampaignRequest"];
 export type AchievementResponse = components["schemas"]["AchievementResponse"];
 export type AwardTrophyRequest = components["schemas"]["AwardTrophyRequest"];
 export type TrophyResponse = components["schemas"]["TrophyResponse"];
@@ -20,10 +21,19 @@ export type ErrorResponse = components["schemas"]["ErrorResponse"];
 type CreateCampaignAchievementMultipart =
   operations["createCampaignAchievement"]["requestBody"]["content"]["multipart/form-data"];
 
+type UpdateCampaignAchievementMultipart =
+  operations["updateCampaignAchievement"]["requestBody"]["content"]["multipart/form-data"];
+
 export interface CreateCampaignAchievementInput {
   title: CreateCampaignAchievementMultipart["title"];
   description: CreateCampaignAchievementMultipart["description"];
   image: File;
+}
+
+export interface UpdateCampaignAchievementInput {
+  title: UpdateCampaignAchievementMultipart["title"];
+  description: UpdateCampaignAchievementMultipart["description"];
+  image?: File | null;
 }
 
 type AdminPath = Extract<keyof paths, `/api/admin/${string}`>;
@@ -85,14 +95,14 @@ async function parseApiError(response: Response): Promise<ApiError> {
   return new ApiError(`A API respondeu com status ${response.status}.`, response.status);
 }
 
-async function requestJson<ResponseBody>(
+async function performRequest(
   urlPath: string,
   method: ApiMethod,
   options: {
     token?: string;
     body?: BodyInit;
   } = {},
-): Promise<ResponseBody> {
+): Promise<Response> {
   const headers = new Headers();
   if (options.token) {
     headers.set("Authorization", `Bearer ${options.token}`);
@@ -111,7 +121,30 @@ async function requestJson<ResponseBody>(
     throw await parseApiError(response);
   }
 
+  return response;
+}
+
+async function requestJson<ResponseBody>(
+  urlPath: string,
+  method: ApiMethod,
+  options: {
+    token?: string;
+    body?: BodyInit;
+  } = {},
+): Promise<ResponseBody> {
+  const response = await performRequest(urlPath, method, options);
   return (await response.json()) as ResponseBody;
+}
+
+async function requestNoContent(
+  urlPath: string,
+  method: ApiMethod,
+  options: {
+    token?: string;
+    body?: BodyInit;
+  } = {},
+): Promise<void> {
+  await performRequest(urlPath, method, options);
 }
 
 export async function adminRequest<
@@ -171,6 +204,26 @@ export function createCampaign(
   return adminRequest("/api/admin/campaigns", "post", token, JSON.stringify(payload));
 }
 
+export function updateCampaign(
+  token: string,
+  campaignId: operations["updateCampaign"]["parameters"]["path"]["campaignId"],
+  payload: operations["updateCampaign"]["requestBody"]["content"]["application/json"],
+): Promise<operations["updateCampaign"]["responses"][200]["content"]["application/json"]> {
+  return requestJson(`/api/admin/campaigns/${encodeURIComponent(campaignId)}`, "put", {
+    token,
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteCampaign(
+  token: string,
+  campaignId: operations["deleteCampaign"]["parameters"]["path"]["campaignId"],
+): Promise<void> {
+  return requestNoContent(`/api/admin/campaigns/${encodeURIComponent(campaignId)}`, "delete", {
+    token,
+  });
+}
+
 export function listCampaignAchievements(
   token: string,
   campaignId: operations["listCampaignAchievements"]["parameters"]["path"]["campaignId"],
@@ -195,6 +248,26 @@ export function createCampaignAchievement(
   return requestJson(
     `/api/admin/campaigns/${encodeURIComponent(campaignId)}/achievements`,
     "post",
+    { token, body: formData },
+  );
+}
+
+export function updateCampaignAchievement(
+  token: string,
+  campaignId: operations["updateCampaignAchievement"]["parameters"]["path"]["campaignId"],
+  achievementId: operations["updateCampaignAchievement"]["parameters"]["path"]["achievementId"],
+  payload: UpdateCampaignAchievementInput,
+): Promise<operations["updateCampaignAchievement"]["responses"][200]["content"]["application/json"]> {
+  const formData = new FormData();
+  formData.append("title", payload.title);
+  formData.append("description", payload.description);
+  if (payload.image) {
+    formData.append("image", payload.image);
+  }
+
+  return requestJson(
+    `/api/admin/campaigns/${encodeURIComponent(campaignId)}/achievements/${encodeURIComponent(achievementId)}`,
+    "put",
     { token, body: formData },
   );
 }

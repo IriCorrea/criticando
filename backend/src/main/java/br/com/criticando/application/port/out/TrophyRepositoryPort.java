@@ -11,4 +11,6 @@ public interface TrophyRepositoryPort {
     Trophy save(Trophy trophy);
 
     List<Trophy> findByCampaignId(String campaignId);
+
+    void deleteByCampaignId(String campaignId);
 }

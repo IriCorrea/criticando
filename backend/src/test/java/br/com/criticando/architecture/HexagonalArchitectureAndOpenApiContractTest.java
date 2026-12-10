@@ -100,6 +100,7 @@ class HexagonalArchitectureAndOpenApiContractTest {
                 "br.com.criticando.infrastructure.adapter.in.web.dto.ResolveWhatsappGroupInviteRequest",
                 "br.com.criticando.infrastructure.adapter.in.web.dto.ResolveWhatsappGroupInviteResponse",
                 "br.com.criticando.infrastructure.adapter.in.web.dto.CreateCampaignRequest",
+                "br.com.criticando.infrastructure.adapter.in.web.dto.UpdateCampaignRequest",
                 "br.com.criticando.infrastructure.adapter.in.web.dto.CampaignResponse",
                 "br.com.criticando.infrastructure.adapter.in.web.dto.AchievementResponse",
                 "br.com.criticando.infrastructure.adapter.in.web.dto.AwardTrophyRequest",
@@ -127,6 +128,21 @@ class HexagonalArchitectureAndOpenApiContractTest {
         assertOperationSecurity(
                 Class.forName("br.com.criticando.infrastructure.adapter.in.web.api.CampaignsApi"),
                 "createCampaign",
+                List.of("googleBearerAuth")
+        );
+        assertOperationSecurity(
+                Class.forName("br.com.criticando.infrastructure.adapter.in.web.api.CampaignsApi"),
+                "updateCampaign",
+                List.of("googleBearerAuth")
+        );
+        assertOperationSecurity(
+                Class.forName("br.com.criticando.infrastructure.adapter.in.web.api.CampaignsApi"),
+                "deleteCampaign",
+                List.of("googleBearerAuth")
+        );
+        assertOperationSecurity(
+                Class.forName("br.com.criticando.infrastructure.adapter.in.web.api.AchievementsApi"),
+                "updateCampaignAchievement",
                 List.of("googleBearerAuth")
         );
         assertOperationSecurity(

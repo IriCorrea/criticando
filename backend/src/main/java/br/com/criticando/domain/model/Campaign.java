@@ -99,6 +99,18 @@ public record Campaign(
         return new Campaign(id, narratorEmail, name, publicSlug, whatsappTarget, createdAt);
     }
 
+    public Campaign withUpdates(String newName, String newWhatsappTarget) {
+        assertPersistableWhatsappTarget(newWhatsappTarget);
+        return new Campaign(
+                this.id,
+                this.narratorEmail,
+                newName,
+                this.publicSlug,
+                newWhatsappTarget,
+                this.createdAt
+        );
+    }
+
     public boolean isOwnedBy(String requesterEmail) {
         if (requesterEmail == null || requesterEmail.isBlank()) {
             return false;

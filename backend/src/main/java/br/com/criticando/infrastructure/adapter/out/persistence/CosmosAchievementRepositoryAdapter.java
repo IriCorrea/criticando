@@ -5,6 +5,7 @@ import br.com.criticando.domain.model.Achievement;
 import br.com.criticando.infrastructure.adapter.out.persistence.document.AchievementDocument;
 import br.com.criticando.infrastructure.adapter.out.persistence.mapper.CosmosPersistenceMapper;
 import com.azure.cosmos.CosmosContainer;
+import com.azure.cosmos.CosmosException;
 import com.azure.cosmos.models.CosmosItemRequestOptions;
 import com.azure.cosmos.models.CosmosItemResponse;
 import com.azure.cosmos.models.CosmosQueryRequestOptions;
@@ -17,6 +18,8 @@ import java.util.Objects;
 import java.util.Optional;
 
 public class CosmosAchievementRepositoryAdapter implements AchievementRepositoryPort {
+
+    private static final int HTTP_NOT_FOUND = 404;
 
     private final CosmosContainer container;
     private final CosmosPersistenceMapper mapper;
@@ -62,5 +65,23 @@ public class CosmosAchievementRepositoryAdapter implements AchievementRepository
                 .stream()
                 .map(mapper::toDomain)
                 .toList();
+    }
+
+    @Override
+    public void delete(Achievement achievement) {
+        if (achievement == null) {
+            return;
+        }
+        try {
+            container.deleteItem(
+                    achievement.id(),
+                    new PartitionKey(achievement.scope()),
+                    new CosmosItemRequestOptions()
+            );
+        } catch (CosmosException ex) {
+            if (ex.getStatusCode() != HTTP_NOT_FOUND) {
+                throw ex;
+            }
+        }
     }
 }

@@ -134,4 +134,48 @@ class CosmosPersistenceAdaptersTest {
                 .isInstanceOf(TrophyAlreadyAwardedException.class)
                 .hasMessageContaining("Aragorn");
     }
+
+    @Test
+    @DisplayName("Adaptadores Cosmos devem excluir campanhas, conquistas e troféus usando suas respectivas partition keys")
+    @SuppressWarnings("unchecked")
+    void cosmosAdaptersShouldDeleteUsingPartitionKeys() {
+        CosmosContainer campaignContainer = mock(CosmosContainer.class);
+        CosmosContainer achievementContainer = mock(CosmosContainer.class);
+        CosmosContainer trophyContainer = mock(CosmosContainer.class);
+
+        Campaign campaign = Campaign.create(
+                "mestre@rpg.com",
+                "Tormenta",
+                "120363111@g.us",
+                Instant.parse("2026-12-04T20:00:00Z")
+        );
+        Achievement achievement = Achievement.createForCampaign(
+                "ach-1",
+                campaign.id(),
+                "Custom",
+                "Desc",
+                "https://media.example.test/orig.png",
+                "https://media.example.test/sticker.webp",
+                "mestre@rpg.com"
+        );
+        Trophy trophy = Trophy.award(
+                campaign,
+                achievement,
+                PlayerName.of("Aragorn"),
+                "mestre@rpg.com",
+                Instant.parse("2026-12-04T20:05:00Z")
+        );
+        CosmosPagedIterable<TrophyDocument> trophyPages = mock(CosmosPagedIterable.class);
+        when(trophyPages.stream()).thenReturn(Stream.of(mapper.toDocument(trophy)));
+        when(trophyContainer.queryItems(any(SqlQuerySpec.class), any(CosmosQueryRequestOptions.class), eq(TrophyDocument.class)))
+                .thenReturn(trophyPages);
+
+        new CosmosCampaignRepositoryAdapter(campaignContainer, mapper).delete(campaign);
+        new CosmosAchievementRepositoryAdapter(achievementContainer, mapper).delete(achievement);
+        new CosmosTrophyRepositoryAdapter(trophyContainer, mapper).deleteByCampaignId(campaign.id());
+
+        verify(campaignContainer).deleteItem(eq(campaign.id()), eq(new PartitionKey("mestre@rpg.com")), any(CosmosItemRequestOptions.class));
+        verify(achievementContainer).deleteItem(eq("ach-1"), eq(new PartitionKey("campaign:" + campaign.id())), any(CosmosItemRequestOptions.class));
+        verify(trophyContainer).deleteItem(eq(trophy.id()), eq(new PartitionKey(campaign.id())), any(CosmosItemRequestOptions.class));
+    }
 }
