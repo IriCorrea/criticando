@@ -11,6 +11,7 @@ async function bootstrap() {
   const app = createGatewayApp({
     gateway,
     whatsappApiKey: config.whatsappApiKey,
+    gatewayToken: config.gatewayToken,
     logger
   });
 

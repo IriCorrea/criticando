@@ -3,6 +3,7 @@ package br.com.criticando.infrastructure.adapter.out.azure;
 import br.com.criticando.application.port.in.WhatsappLifecycleUseCase;
 import br.com.criticando.application.port.out.WhatsappGatewayPort;
 import br.com.criticando.application.service.WhatsappLifecycleApplicationService;
+import br.com.criticando.domain.model.GatewayQrState;
 import br.com.criticando.domain.model.GatewayStatus;
 import br.com.criticando.infrastructure.adapter.in.scheduler.WhatsappAutoSleepScheduler;
 import br.com.criticando.infrastructure.adapter.out.whatsapp.AutoWakeWhatsappDecorator;
@@ -15,6 +16,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
@@ -37,6 +39,7 @@ import static org.springframework.test.web.client.match.MockRestRequestMatchers.
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
 class WhatsappAndArmLifecycleAdaptersTest {
@@ -138,6 +141,150 @@ class WhatsappAndArmLifecycleAdaptersTest {
 
         adapter.sleepGateway();
         armServer.verify();
+    }
+
+    @Test
+    @DisplayName("AzureContainerAppsLifecycleAdapter deve distinguir QR_PENDING no healthcheck e mapear /qr (SLEEPING, 200, 409 e 204)")
+    void shouldExposeQrPendingStatusAndPairingQrState() {
+        RestClient.Builder armBuilder = RestClient.builder();
+        RestClient.Builder gwBuilder = RestClient.builder();
+        MockRestServiceServer armServer = MockRestServiceServer.bindTo(armBuilder).build();
+        MockRestServiceServer gwServer = MockRestServiceServer.bindTo(gwBuilder).build();
+
+        TokenCredential credential = mock(TokenCredential.class);
+        when(credential.getTokenSync(any())).thenReturn(new AccessToken("managed-identity-token", OffsetDateTime.now().plusHours(1)));
+
+        AzureContainerAppsLifecycleAdapter adapter = new AzureContainerAppsLifecycleAdapter(
+                armBuilder,
+                gwBuilder,
+                credential,
+                new ObjectMapper(),
+                buildProperties()
+        );
+
+        String sleepingAppJson = """
+                {
+                  "properties": {
+                    "template": {
+                      "scale": {"minReplicas": 0, "maxReplicas": 1}
+                    }
+                  }
+                }
+                """;
+        String awakeAppJson = """
+                {
+                  "properties": {
+                    "template": {
+                      "scale": {"minReplicas": 1, "maxReplicas": 1}
+                    }
+                  }
+                }
+                """;
+
+        // 1. minReplicas=0 -> getPairingQr retorna SLEEPING sem chamar o gateway
+        armServer.expect(requestTo(ARM_URI))
+                .andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess(sleepingAppJson, MediaType.APPLICATION_JSON));
+
+        GatewayQrState sleepingQr = adapter.getPairingQr();
+        assertThat(sleepingQr.status()).isEqualTo(GatewayStatus.SLEEPING);
+        assertThat(sleepingQr.connected()).isFalse();
+        assertThat(sleepingQr.qrAvailable()).isFalse();
+        armServer.verify();
+
+        // 2. minReplicas=1 e /health com QR_PENDING -> getGatewayStatus retorna QR_PENDING
+        armServer.reset();
+        gwServer.reset();
+
+        armServer.expect(requestTo(ARM_URI))
+                .andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess(awakeAppJson, MediaType.APPLICATION_JSON));
+
+        gwServer.expect(requestTo("http://whatsapp-gateway.internal:3001/health"))
+                .andExpect(method(HttpMethod.GET))
+                .andExpect(header("X-Api-Key", "wa-secret-key"))
+                .andRespond(withSuccess("{\"status\":\"QR_PENDING\",\"connected\":false,\"qrAvailable\":true}", MediaType.APPLICATION_JSON));
+
+        assertThat(adapter.getGatewayStatus()).isEqualTo(GatewayStatus.QR_PENDING);
+        armServer.verify();
+        gwServer.verify();
+
+        // 3. /qr retorna 200 com QR Code pendente
+        armServer.reset();
+        gwServer.reset();
+
+        armServer.expect(requestTo(ARM_URI))
+                .andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess(awakeAppJson, MediaType.APPLICATION_JSON));
+
+        gwServer.expect(requestTo("http://whatsapp-gateway.internal:3001/qr"))
+                .andExpect(method(HttpMethod.GET))
+                .andExpect(header("X-Api-Key", "wa-secret-key"))
+                .andRespond(withSuccess("""
+                        {
+                          "status": "QR_PENDING",
+                          "connected": false,
+                          "qrAvailable": true,
+                          "qr": "2@mock-qr-payload",
+                          "qrDataUrl": "data:image/png;base64,iVBORw0KGgo=",
+                          "updatedAt": "2026-12-10T11:30:00Z",
+                          "message": "Escaneie o QR Code no WhatsApp."
+                        }
+                        """, MediaType.APPLICATION_JSON));
+
+        GatewayQrState pendingQr = adapter.getPairingQr();
+        assertThat(pendingQr.status()).isEqualTo(GatewayStatus.QR_PENDING);
+        assertThat(pendingQr.connected()).isFalse();
+        assertThat(pendingQr.qrAvailable()).isTrue();
+        assertThat(pendingQr.qr()).isEqualTo("2@mock-qr-payload");
+        assertThat(pendingQr.qrDataUrl()).startsWith("data:image/png;base64,");
+        assertThat(pendingQr.updatedAt()).isEqualTo(Instant.parse("2026-12-10T11:30:00Z"));
+        armServer.verify();
+        gwServer.verify();
+
+        // 4. /qr retorna 409 Conflict quando já conectado
+        armServer.reset();
+        gwServer.reset();
+
+        armServer.expect(requestTo(ARM_URI))
+                .andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess(awakeAppJson, MediaType.APPLICATION_JSON));
+
+        gwServer.expect(requestTo("http://whatsapp-gateway.internal:3001/qr"))
+                .andExpect(method(HttpMethod.GET))
+                .andExpect(header("X-Api-Key", "wa-secret-key"))
+                .andRespond(withStatus(HttpStatus.CONFLICT)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .body("{\"status\":\"READY\",\"connected\":true,\"qrAvailable\":false,\"message\":\"WhatsApp já está conectado.\"}"));
+
+        GatewayQrState readyQr = adapter.getPairingQr();
+        assertThat(readyQr.status()).isEqualTo(GatewayStatus.READY);
+        assertThat(readyQr.connected()).isTrue();
+        assertThat(readyQr.qrAvailable()).isFalse();
+        assertThat(readyQr.qr()).isNull();
+        assertThat(readyQr.qrDataUrl()).isNull();
+        armServer.verify();
+        gwServer.verify();
+
+        // 5. /qr retorna 204 No Content quando ainda inicializando
+        armServer.reset();
+        gwServer.reset();
+
+        armServer.expect(requestTo(ARM_URI))
+                .andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess(awakeAppJson, MediaType.APPLICATION_JSON));
+
+        gwServer.expect(requestTo("http://whatsapp-gateway.internal:3001/qr"))
+                .andExpect(method(HttpMethod.GET))
+                .andExpect(header("X-Api-Key", "wa-secret-key"))
+                .andRespond(withStatus(HttpStatus.NO_CONTENT));
+
+        GatewayQrState startingQr = adapter.getPairingQr();
+        assertThat(startingQr.status()).isEqualTo(GatewayStatus.STARTING);
+        assertThat(startingQr.connected()).isFalse();
+        assertThat(startingQr.qrAvailable()).isFalse();
+        armServer.verify();
+        gwServer.verify();
     }
 
     @Test

@@ -1,23 +1,84 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { Readable } from 'node:stream';
 import sharp from 'sharp';
 import { loadConfig } from '../src/config.js';
 import { convertToWebpSticker512 } from '../src/sticker.js';
 import { normalizeWhatsappJid } from '../src/jid.js';
 import { forwardIncomingCommands } from '../src/webhookForwarder.js';
 import { createGatewayApp } from '../src/app.js';
+import { createBlobSessionStore } from '../src/sessionStore.js';
 
-test('loadConfig usa /app/session por padrão e exige variáveis sensíveis de ambiente', () => {
+function createInMemoryContainerClient(initialBlobs = {}) {
+  const blobs = new Map(
+    Object.entries(initialBlobs).map(([name, value]) => [
+      name,
+      Buffer.isBuffer(value) ? value : Buffer.from(String(value), 'utf8')
+    ])
+  );
+  const uploadCalls = [];
+  const deleteCalls = [];
+
+  return {
+    blobs,
+    uploadCalls,
+    deleteCalls,
+    async *listBlobsFlat() {
+      for (const name of blobs.keys()) {
+        yield { name };
+      }
+    },
+    getBlockBlobClient(name) {
+      return {
+        async download() {
+          const data = blobs.get(name);
+          if (!data) {
+            const err = new Error('BlobNotFound');
+            err.statusCode = 404;
+            throw err;
+          }
+          return {
+            readableStreamBody: Readable.from([data])
+          };
+        },
+        async uploadData(buffer) {
+          uploadCalls.push(name);
+          blobs.set(name, Buffer.from(buffer));
+        }
+      };
+    },
+    async deleteBlob(name) {
+      deleteCalls.push(name);
+      if (!blobs.has(name)) {
+        const err = new Error('BlobNotFound');
+        err.statusCode = 404;
+        throw err;
+      }
+      blobs.delete(name);
+    }
+  };
+}
+
+test('loadConfig usa /app/session e whatsapp-session por padrão e exige variáveis sensíveis de ambiente', () => {
   assert.throws(() => loadConfig({}), /WHATSAPP_API_KEY/);
 
   const cfg = loadConfig({
     WHATSAPP_API_KEY: 'wa-key',
     BACKEND_WEBHOOK_URL: 'http://backend:8080/api/webhooks/whatsapp',
-    WEBHOOK_API_KEY: 'wh-key'
+    WEBHOOK_API_KEY: 'wh-key',
+    STORAGE_BLOB_ENDPOINT: 'https://stcriticando01.blob.core.windows.net/',
+    AZURE_CLIENT_ID: 'uami-client-id-123'
   });
 
   assert.equal(cfg.sessionDir, '/app/session');
   assert.equal(cfg.port, 3001);
+  assert.equal(cfg.gatewayToken, 'wa-key');
+  assert.equal(cfg.sessionBlobContainerName, 'whatsapp-session');
+  assert.equal(cfg.storageBlobEndpoint, 'https://stcriticando01.blob.core.windows.net/');
+  assert.equal(cfg.azureClientId, 'uami-client-id-123');
 });
 
 test('convertToWebpSticker512 converte PNG retangular em WebP 512x512', async () => {
@@ -88,18 +149,74 @@ test('forwardIncomingCommands encaminha comando !mural ao backend com X-Webhook-
   assert.equal(parsedBody.fromMe, false);
 });
 
-test('createGatewayApp valida X-Api-Key e despacha sticker e texto', async () => {
+test('createBlobSessionStore restaura, sincroniza incrementalmente e limpa sessão no Blob Storage', async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'criticando-wa-session-'));
+  const fakeContainer = createInMemoryContainerClient({
+    'creds.json': '{"me":{"id":"5511999999999:1@s.whatsapp.net"}}',
+    'pre-key-1.json': '{"key":1}'
+  });
+
+  try {
+    const store = createBlobSessionStore({
+      config: { sessionBlobContainerName: 'whatsapp-session', sessionSyncDebounceMs: 10 },
+      containerClient: fakeContainer
+    });
+
+    assert.equal(store.enabled, true);
+
+    const restored = await store.restoreToDir(tmpDir);
+    assert.equal(restored, 2);
+    assert.equal(
+      await fs.readFile(path.join(tmpDir, 'creds.json'), 'utf8'),
+      '{"me":{"id":"5511999999999:1@s.whatsapp.net"}}'
+    );
+
+    // Sync sem alterações não deve reenviar nada
+    const noopSync = await store.flushSync(tmpDir);
+    assert.deepEqual(noopSync, { uploaded: 0, deleted: 0 });
+    assert.equal(fakeContainer.uploadCalls.length, 0);
+
+    // Atualiza creds.json, adiciona novo arquivo e remove pre-key-1.json
+    await fs.writeFile(path.join(tmpDir, 'creds.json'), '{"me":{"id":"updated"}}');
+    await fs.writeFile(path.join(tmpDir, 'app-state-sync-key-2.json'), '{"sync":true}');
+    await fs.unlink(path.join(tmpDir, 'pre-key-1.json'));
+
+    const deltaSync = await store.flushSync(tmpDir);
+    assert.deepEqual(deltaSync, { uploaded: 2, deleted: 1 });
+    assert.equal(fakeContainer.blobs.get('creds.json').toString('utf8'), '{"me":{"id":"updated"}}');
+    assert.equal(fakeContainer.blobs.has('app-state-sync-key-2.json'), true);
+    assert.equal(fakeContainer.blobs.has('pre-key-1.json'), false);
+
+    // Logout limpa local e remoto
+    await store.clearSession(tmpDir);
+    assert.equal(fakeContainer.blobs.size, 0);
+    assert.deepEqual(await fs.readdir(tmpDir), []);
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('createGatewayApp protege /qr e /qr.png, distingue STARTING/QR_PENDING/READY e despacha sticker e texto', async () => {
   const sentCalls = [];
+  const state = {
+    connected: false,
+    qr: null,
+    qrUpdatedAt: null
+  };
+
   const fakeGateway = {
-    isConnected: () => true,
-    getLatestQr: () => null,
+    isConnected: () => state.connected,
+    getLatestQr: () => state.qr,
+    getQrUpdatedAt: () => state.qrUpdatedAt,
+    getStatus: () => (state.connected ? 'READY' : state.qr ? 'QR_PENDING' : 'STARTING'),
     sendSticker: async (to, stickerUrl) => sentCalls.push({ kind: 'sticker', to, stickerUrl }),
     sendText: async (to, text) => sentCalls.push({ kind: 'text', to, text })
   };
 
   const app = createGatewayApp({
     gateway: fakeGateway,
-    whatsappApiKey: 'gateway-secret-key'
+    whatsappApiKey: 'gateway-secret-key',
+    gatewayToken: 'alt-gateway-token'
   });
 
   const server = app.listen(0);
@@ -107,19 +224,87 @@ test('createGatewayApp valida X-Api-Key e despacha sticker e texto', async () =>
     const { port } = server.address();
     const baseUrl = `http://127.0.0.1:${port}`;
 
-    const liveRes = await fetch(`${baseUrl}/livez`);
-    assert.equal(liveRes.status, 200);
+    // /livez aberto; /health, /qr e /qr.png exigem autenticação
+    assert.equal((await fetch(`${baseUrl}/livez`)).status, 200);
+    assert.equal((await fetch(`${baseUrl}/health`)).status, 401);
+    assert.equal((await fetch(`${baseUrl}/qr`)).status, 401);
+    assert.equal((await fetch(`${baseUrl}/qr.png`)).status, 401);
 
-    const unauthRes = await fetch(`${baseUrl}/health`);
-    assert.equal(unauthRes.status, 401);
+    // 1. Estado STARTING (sem QR ainda)
+    const startingHealth = await fetch(`${baseUrl}/health`, {
+      headers: { 'x-gateway-token': 'alt-gateway-token' }
+    });
+    assert.equal(startingHealth.status, 200);
+    assert.equal((await startingHealth.json()).status, 'STARTING');
 
-    const healthRes = await fetch(`${baseUrl}/health`, {
+    const startingQrJson = await fetch(`${baseUrl}/qr`, {
+      headers: { Authorization: 'Bearer gateway-secret-key' }
+    });
+    assert.equal(startingQrJson.status, 202);
+    const startingQrBody = await startingQrJson.json();
+    assert.equal(startingQrBody.status, 'STARTING');
+    assert.equal(startingQrBody.qrAvailable, false);
+
+    const startingQrPng = await fetch(`${baseUrl}/qr.png`, {
       headers: { 'X-Api-Key': 'gateway-secret-key' }
     });
-    assert.equal(healthRes.status, 200);
-    const healthJson = await healthRes.json();
-    assert.equal(healthJson.status, 'READY');
+    assert.equal(startingQrPng.status, 204);
 
+    // 2. Estado QR_PENDING (QR gerado)
+    state.qr = '2@criticando-test-qr-payload-123456';
+    state.qrUpdatedAt = '2026-12-10T14:20:00.000Z';
+
+    const qrHealth = await fetch(`${baseUrl}/health`, {
+      headers: { 'X-Api-Key': 'gateway-secret-key' }
+    });
+    const qrHealthJson = await qrHealth.json();
+    assert.equal(qrHealthJson.status, 'QR_PENDING');
+    assert.equal(qrHealthJson.qrAvailable, true);
+    assert.equal(qrHealthJson.connected, false);
+
+    const qrJsonRes = await fetch(`${baseUrl}/qr`, {
+      headers: { 'x-gateway-token': 'gateway-secret-key' }
+    });
+    assert.equal(qrJsonRes.status, 200);
+    const qrJson = await qrJsonRes.json();
+    assert.equal(qrJson.status, 'QR_PENDING');
+    assert.equal(qrJson.qrAvailable, true);
+    assert.equal(qrJson.qr, state.qr);
+    assert.match(qrJson.qrDataUrl, /^data:image\/png;base64,/);
+
+    const qrPngRes = await fetch(`${baseUrl}/qr.png`, {
+      headers: { Authorization: 'Bearer alt-gateway-token' }
+    });
+    assert.equal(qrPngRes.status, 200);
+    assert.match(qrPngRes.headers.get('content-type') || '', /^image\/png/);
+    const pngBytes = Buffer.from(await qrPngRes.arrayBuffer());
+    assert.deepEqual(pngBytes.subarray(0, 4), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+
+    // 3. Estado READY (conectado, QR limpo)
+    state.connected = true;
+    state.qr = null;
+    state.qrUpdatedAt = null;
+
+    const readyHealthRes = await fetch(`${baseUrl}/health`, {
+      headers: { 'X-Api-Key': 'gateway-secret-key' }
+    });
+    assert.equal(readyHealthRes.status, 200);
+    assert.equal((await readyHealthRes.json()).status, 'READY');
+
+    const connectedQrRes = await fetch(`${baseUrl}/qr`, {
+      headers: { 'X-Api-Key': 'gateway-secret-key' }
+    });
+    assert.equal(connectedQrRes.status, 409);
+    const connectedQrJson = await connectedQrRes.json();
+    assert.equal(connectedQrJson.connected, true);
+    assert.equal(connectedQrJson.status, 'READY');
+
+    const connectedQrPngRes = await fetch(`${baseUrl}/qr.png`, {
+      headers: { 'X-Api-Key': 'gateway-secret-key' }
+    });
+    assert.equal(connectedQrPngRes.status, 409);
+
+    // 4. Envio de sticker e texto
     const stickerRes = await fetch(`${baseUrl}/api/messages/sticker`, {
       method: 'POST',
       headers: {

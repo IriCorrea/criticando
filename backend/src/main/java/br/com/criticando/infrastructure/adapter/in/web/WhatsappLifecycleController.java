@@ -2,7 +2,9 @@ package br.com.criticando.infrastructure.adapter.in.web;
 
 import br.com.criticando.application.port.in.WhatsappLifecycleUseCase;
 import br.com.criticando.application.port.in.WhatsappLifecycleUseCase.WhatsappGatewaySnapshot;
+import br.com.criticando.domain.model.GatewayQrState;
 import br.com.criticando.infrastructure.adapter.in.web.api.WhatsappLifecycleApi;
+import br.com.criticando.infrastructure.adapter.in.web.dto.WhatsappQrResponse;
 import br.com.criticando.infrastructure.adapter.in.web.dto.WhatsappStatusResponse;
 import br.com.criticando.infrastructure.adapter.in.web.mapper.OpenApiWebMapper;
 import org.springframework.http.ResponseEntity;
@@ -34,5 +36,11 @@ public class WhatsappLifecycleController implements WhatsappLifecycleApi {
     public ResponseEntity<WhatsappStatusResponse> wakeWhatsappGateway() {
         WhatsappGatewaySnapshot snapshot = whatsappLifecycleUseCase.wakeUp();
         return ResponseEntity.ok(mapper.toWhatsappStatusResponse(snapshot));
+    }
+
+    @Override
+    public ResponseEntity<WhatsappQrResponse> getWhatsappPairingQr() {
+        GatewayQrState qrState = whatsappLifecycleUseCase.getPairingQr();
+        return ResponseEntity.ok(mapper.toWhatsappQrResponse(qrState));
     }
 }

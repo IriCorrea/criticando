@@ -21,6 +21,18 @@ function formatLastActivity(isoDate: string | null): string | null {
 }
 
 function getBadgeAppearance(gateway: WhatsappGatewayState) {
+  if (gateway.status === "QR_PENDING") {
+    return {
+      label: "Aguardando QR Code",
+      pillClass: "bg-[#fef3c7] text-[#92400e] border border-[#f59e0b]/40 hover:border-[#d97706]",
+      dotClass: "bg-[#d97706] animate-pulse",
+      showDot: true,
+      heading: "Pareamento pendente (QR Code)",
+      description:
+        "Abra o WhatsApp no celular → Dispositivos conectados → Conectar dispositivo e escaneie o QR Code abaixo.",
+    };
+  }
+
   if (gateway.waking || gateway.status === "STARTING") {
     return {
       label: "Acordando gateway...",
@@ -80,8 +92,8 @@ function getBadgeAppearance(gateway: WhatsappGatewayState) {
 
 /**
  * Interactive WhatsApp Gateway status pill + popover panel.
- * Integrates with GET /api/admin/whatsapp/status and POST /api/admin/whatsapp/wake
- * reflecting SLEEPING, STARTING (with lightweight polling), and READY states.
+ * Integrates with GET /api/admin/whatsapp/status, POST /api/admin/whatsapp/wake,
+ * and GET /api/admin/whatsapp/qr reflecting SLEEPING, STARTING, QR_PENDING, and READY states.
  */
 export function WhatsappGatewaySlot({
   gateway,
@@ -118,11 +130,13 @@ export function WhatsappGatewaySlot({
 
   const appearance = getBadgeAppearance(gateway);
   const formattedActivity = formatLastActivity(gateway.lastActivityAt);
+  const isQrPending = gateway.status === "QR_PENDING";
   const canWake =
     !gateway.waking &&
     !gateway.loading &&
     gateway.status !== "READY" &&
-    gateway.status !== "STARTING";
+    gateway.status !== "STARTING" &&
+    gateway.status !== "QR_PENDING";
 
   return (
     <div ref={containerRef} data-slot="whatsapp-gateway" className={`relative inline-block ${className}`}>
@@ -147,7 +161,7 @@ export function WhatsappGatewaySlot({
         <div
           role="dialog"
           aria-label="Status do Gateway WhatsApp"
-          className="absolute left-0 top-[calc(100%+8px)] z-40 flex w-[310px] max-w-[calc(100vw-40px)] flex-col gap-3 rounded-[12px] border border-line bg-surface p-4 shadow-paper"
+          className="absolute left-0 top-[calc(100%+8px)] z-40 flex w-[320px] max-w-[calc(100vw-40px)] flex-col gap-3 rounded-[12px] border border-line bg-surface p-4 shadow-paper"
         >
           <div className="flex items-start justify-between gap-2">
             <div className="flex flex-col gap-1">
@@ -168,6 +182,24 @@ export function WhatsappGatewaySlot({
           <p className="text-[12px] font-normal leading-[18px] text-muted">
             {appearance.description}
           </p>
+
+          {isQrPending && (
+            <div className="flex flex-col items-center gap-2 rounded-[10px] border border-line bg-white p-3">
+              {gateway.qrDataUrl ? (
+                <img
+                  src={gateway.qrDataUrl}
+                  alt="QR Code para pareamento do WhatsApp"
+                  className="h-[220px] w-[220px] rounded-[6px] object-contain"
+                />
+              ) : (
+                <p className="py-6 text-center text-[12px] text-subtle">
+                  {gateway.qrLoading
+                    ? "Carregando QR Code..."
+                    : gateway.qrMessage || "Aguardando geração do QR Code..."}
+                </p>
+              )}
+            </div>
+          )}
 
           {formattedActivity && (
             <p className="text-[12px] font-normal leading-[18px] text-subtle">
@@ -201,15 +233,21 @@ export function WhatsappGatewaySlot({
 
             <button
               type="button"
-              onClick={() => void gateway.refresh()}
-              disabled={gateway.refreshing || gateway.loading}
+              onClick={() => void (isQrPending ? gateway.refreshQr() : gateway.refresh())}
+              disabled={gateway.refreshing || gateway.qrLoading || gateway.loading}
               className="inline-flex h-[42px] w-full items-center justify-center gap-2 rounded-[8px] border border-line bg-nav px-4 text-[13px] font-semibold leading-[18px] text-accent transition-colors hover:border-accent disabled:cursor-not-allowed disabled:opacity-60"
             >
               <RefreshIcon
-                className={`h-[16px] w-[16px] ${gateway.refreshing ? "animate-spin" : ""}`}
+                className={`h-[16px] w-[16px] ${gateway.refreshing || gateway.qrLoading ? "animate-spin" : ""}`}
               />
               <span>
-                {gateway.refreshing ? "Verificando..." : "Verificar conexão"}
+                {isQrPending
+                  ? gateway.qrLoading
+                    ? "Atualizando QR..."
+                    : "Atualizar QR Code"
+                  : gateway.refreshing
+                    ? "Verificando..."
+                    : "Verificar conexão"}
               </span>
             </button>
           </div>
@@ -221,7 +259,7 @@ export function WhatsappGatewaySlot({
 
 /**
  * Contextual inline bar rendered inside the narrator workspace whenever
- * the WhatsApp gateway is SLEEPING, STARTING, or returning an error.
+ * the WhatsApp gateway is SLEEPING, STARTING, QR_PENDING, or returning an error.
  * Hidden automatically when READY to preserve the clean Figma desktop/mobile view.
  */
 export function WhatsappGatewayBanner({ gateway }: { gateway: WhatsappGatewayState }) {
@@ -233,7 +271,8 @@ export function WhatsappGatewayBanner({ gateway }: { gateway: WhatsappGatewaySta
     return null;
   }
 
-  const isStarting = gateway.waking || gateway.status === "STARTING";
+  const isQrPending = gateway.status === "QR_PENDING";
+  const isStarting = !isQrPending && (gateway.waking || gateway.status === "STARTING");
   const isSleeping = gateway.status === "SLEEPING" && !gateway.waking;
   const formattedActivity = formatLastActivity(gateway.lastActivityAt);
 
@@ -241,13 +280,20 @@ export function WhatsappGatewayBanner({ gateway }: { gateway: WhatsappGatewaySta
     <section
       aria-live="polite"
       className={`flex flex-col justify-between gap-4 rounded-[12px] border p-4 sm:flex-row sm:items-center ${
-        isStarting
-          ? "border-line bg-surface shadow-paper"
-          : "border-error-ink/20 bg-error-bg"
+        isQrPending
+          ? "border-[#f59e0b]/40 bg-[#fffbeb] shadow-paper"
+          : isStarting
+            ? "border-line bg-surface shadow-paper"
+            : "border-error-ink/20 bg-error-bg"
       }`}
     >
       <div className="flex items-start gap-3">
-        {isStarting ? (
+        {isQrPending ? (
+          <span
+            aria-hidden="true"
+            className="mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full bg-[#d97706] animate-pulse"
+          />
+        ) : isStarting ? (
           <span
             aria-hidden="true"
             className="mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full bg-[#d9822b] animate-pulse"
@@ -255,31 +301,45 @@ export function WhatsappGatewayBanner({ gateway }: { gateway: WhatsappGatewaySta
         ) : (
           <AlertCircleIcon className="mt-0.5 h-5 w-5 shrink-0 text-error-ink" />
         )}
-        <div className="flex flex-col gap-0.5">
+        <div className="flex flex-col gap-1">
           <p
             className={`text-[14px] font-semibold leading-[20px] ${
-              isStarting ? "text-ink" : "text-error-ink"
+              isQrPending ? "text-[#92400e]" : isStarting ? "text-ink" : "text-error-ink"
             }`}
           >
-            {isStarting
-              ? "Acordando gateway do WhatsApp..."
-              : isSleeping
-                ? "Gateway do WhatsApp está dormindo"
-                : "Gateway do WhatsApp desconectado"}
+            {isQrPending
+              ? "Pareamento do WhatsApp pendente — escaneie o QR Code"
+              : isStarting
+                ? "Acordando gateway do WhatsApp..."
+                : isSleeping
+                  ? "Gateway do WhatsApp está dormindo"
+                  : "Gateway do WhatsApp desconectado"}
           </p>
           <p className="text-[13px] font-normal leading-[19px] text-subtle">
-            {isStarting
-              ? "Aguardando o container ficar pronto (verificação automática ativa)."
-              : gateway.error
-                ? gateway.error
-                : "Acorde o container para garantir o envio imediato das figurinhas na sessão."}
+            {isQrPending
+              ? "No celular, abra WhatsApp → Dispositivos conectados → Conectar dispositivo e aponte a câmera para o QR Code."
+              : isStarting
+                ? "Aguardando o container ficar pronto (verificação automática ativa)."
+                : gateway.error
+                  ? gateway.error
+                  : "Acorde o container para garantir o envio imediato das figurinhas na sessão."}
             {formattedActivity ? ` · Última atividade: ${formattedActivity}` : ""}
           </p>
         </div>
       </div>
 
+      {isQrPending && gateway.qrDataUrl && (
+        <div className="flex shrink-0 items-center justify-center rounded-[10px] border border-line bg-white p-2">
+          <img
+            src={gateway.qrDataUrl}
+            alt="QR Code para pareamento do WhatsApp"
+            className="h-[148px] w-[148px] rounded-[4px] object-contain"
+          />
+        </div>
+      )}
+
       <div className="flex shrink-0 flex-wrap items-center gap-2">
-        {!isStarting && (
+        {!isStarting && !isQrPending && (
           <button
             type="button"
             onClick={() => void gateway.wake()}
@@ -292,14 +352,14 @@ export function WhatsappGatewayBanner({ gateway }: { gateway: WhatsappGatewaySta
         )}
         <button
           type="button"
-          onClick={() => void gateway.refresh()}
-          disabled={gateway.refreshing}
+          onClick={() => void (isQrPending ? gateway.refreshQr() : gateway.refresh())}
+          disabled={gateway.refreshing || gateway.qrLoading}
           className="inline-flex h-[42px] items-center justify-center gap-2 rounded-[8px] border border-line bg-nav px-4 text-[13px] font-semibold text-accent transition-colors hover:border-accent disabled:opacity-60"
         >
           <RefreshIcon
-            className={`h-[16px] w-[16px] ${gateway.refreshing ? "animate-spin" : ""}`}
+            className={`h-[16px] w-[16px] ${gateway.refreshing || gateway.qrLoading ? "animate-spin" : ""}`}
           />
-          <span>Verificar conexão</span>
+          <span>{isQrPending ? "Atualizar QR Code" : "Verificar conexão"}</span>
         </button>
       </div>
     </section>
