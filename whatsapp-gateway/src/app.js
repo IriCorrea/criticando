@@ -227,6 +227,61 @@ export function createGatewayApp({ gateway, whatsappApiKey, gatewayToken, logger
     }
   };
 
+  const handleResolveGroupInvite = async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    const rawInvite =
+      req.body?.invite ??
+      req.body?.inviteUrl ??
+      req.body?.link ??
+      req.body?.code ??
+      req.body?.input;
+
+    if (typeof rawInvite !== 'string' || !rawInvite.trim()) {
+      return res.status(400).json({
+        error: 'INVALID_GROUP_INVITE',
+        message: 'O campo "invite" é obrigatório (link https://chat.whatsapp.com/..., código ou JID).'
+      });
+    }
+
+    if (typeof gateway.resolveGroupInvite !== 'function') {
+      return res.status(501).json({
+        error: 'NOT_IMPLEMENTED',
+        message: 'Resolução de convite de grupo não suportada por este gateway.'
+      });
+    }
+
+    try {
+      const resolved = await gateway.resolveGroupInvite(rawInvite);
+      return res.status(200).json({
+        groupJid: resolved.groupJid,
+        subject: resolved.subject ?? null,
+        inviteCode: resolved.inviteCode ?? null,
+        alreadyMember: Boolean(resolved.alreadyMember)
+      });
+    } catch (err) {
+      const statusCode =
+        typeof err?.statusCode === 'number' && err.statusCode >= 400 && err.statusCode < 600
+          ? err.statusCode
+          : 502;
+      const errorCode =
+        typeof err?.code === 'string' && err.code.trim()
+          ? err.code.trim()
+          : 'WHATSAPP_GROUP_RESOLVE_ERROR';
+
+      logger?.warn?.(
+        { err, errorCode, statusCode },
+        'Falha ao resolver convite de grupo do WhatsApp.'
+      );
+
+      return res.status(statusCode).json({
+        error: errorCode,
+        message: err?.message || 'Não foi possível resolver o convite do grupo no WhatsApp.'
+      });
+    }
+  };
+
+  app.post('/api/groups/resolve-invite', handleResolveGroupInvite);
+
   app.post('/api/messages/sticker', handleSticker);
   app.post('/message/sendSticker/:instance', handleSticker);
 

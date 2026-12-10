@@ -2,8 +2,9 @@ package br.com.criticando.infrastructure.adapter.out.whatsapp;
 
 import br.com.criticando.application.port.in.WhatsappLifecycleUseCase;
 import br.com.criticando.application.port.out.WhatsappGatewayPort;
-import br.com.criticando.domain.exception.DomainException;
+import br.com.criticando.domain.exception.WhatsappGatewayStateException;
 import br.com.criticando.domain.model.GatewayStatus;
+import br.com.criticando.domain.model.WhatsappGroupInviteResolution;
 
 import java.time.Duration;
 import java.util.Objects;
@@ -43,6 +44,12 @@ public class AutoWakeWhatsappDecorator implements WhatsappGatewayPort {
         delegate.sendTextMessage(whatsappTarget, message);
     }
 
+    @Override
+    public WhatsappGroupInviteResolution resolveGroupInvite(String inviteInput) {
+        ensureAwakeAndRecordActivity();
+        return delegate.resolveGroupInvite(inviteInput);
+    }
+
     private void ensureAwakeAndRecordActivity() {
         GatewayStatus current = whatsappLifecycleUseCase.getStatus().status();
         if (current == GatewayStatus.SLEEPING) {
@@ -52,8 +59,9 @@ public class AutoWakeWhatsappDecorator implements WhatsappGatewayPort {
         }
 
         if (current == GatewayStatus.QR_PENDING) {
-            throw new DomainException(
-                    "Gateway do WhatsApp aguardando pareamento via QR Code (QR_PENDING). Escaneie o QR Code no painel administrativo antes de enviar mensagens."
+            throw new WhatsappGatewayStateException(
+                    "WHATSAPP_NOT_READY",
+                    "Gateway do WhatsApp aguardando pareamento via QR Code (QR_PENDING). Escaneie o QR Code no painel administrativo antes de continuar."
             );
         }
 
@@ -76,8 +84,9 @@ public class AutoWakeWhatsappDecorator implements WhatsappGatewayPort {
                 return;
             }
             if (polled == GatewayStatus.QR_PENDING) {
-                throw new DomainException(
-                        "Gateway do WhatsApp aguardando pareamento via QR Code (QR_PENDING). Escaneie o QR Code no painel administrativo antes de enviar mensagens."
+                throw new WhatsappGatewayStateException(
+                        "WHATSAPP_NOT_READY",
+                        "Gateway do WhatsApp aguardando pareamento via QR Code (QR_PENDING). Escaneie o QR Code no painel administrativo antes de continuar."
                 );
             }
         }

@@ -5,6 +5,12 @@ on:
     branches:
       - main
   workflow_dispatch:
+    inputs:
+      destroy:
+        description: 'Destruir toda a infraestrutura de laboratório na Azure (terraform destroy)'
+        required: false
+        type: boolean
+        default: false
 
 concurrency:
   group: criticando-ci-cd-${{ github.ref }}
@@ -20,6 +26,7 @@ jobs:
     outputs:
       api_url: ${{ steps.tf_outputs.outputs.api_url }}
       frontend_url: ${{ steps.tf_outputs.outputs.frontend_url }}
+      destroyed: ${{ steps.destroy_guard.outputs.destroy }}
     defaults:
       run:
         shell: bash
@@ -55,6 +62,19 @@ jobs:
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
+
+      - name: Evaluate Destroy Safety Guard
+        id: destroy_guard
+        env:
+          INPUT_DESTROY: ${{ inputs.destroy }}
+        run: |
+          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" && "${INPUT_DESTROY}" == "true" ]]; then
+            echo "destroy=true" >> "$GITHUB_OUTPUT"
+            echo "::warning::Flag destroy=true acionada manualmente via workflow_dispatch. Os deploys de aplicação serão pulados e o Terraform executará destroy."
+          else
+            echo "destroy=false" >> "$GITHUB_OUTPUT"
+            echo "Fluxo padrão ativo (event=${GITHUB_EVENT_NAME}, destroy=false): terraform apply + deploy dos serviços."
+          fi
 
       - name: Resolve Lowercase GHCR Image Defaults
         env:
@@ -93,13 +113,16 @@ jobs:
         run: terraform validate
 
       - name: Terraform Plan
+        if: ${{ steps.destroy_guard.outputs.destroy != 'true' }}
         run: terraform plan -input=false -out=tfplan
 
       - name: Terraform Apply
+        if: ${{ steps.destroy_guard.outputs.destroy != 'true' }}
         run: terraform apply -input=false -auto-approve tfplan
 
       - name: Export Terraform Outputs
         id: tf_outputs
+        if: ${{ steps.destroy_guard.outputs.destroy != 'true' }}
         run: |
           API_URL="$(terraform output -raw api_url | tr -d '\r' | xargs)"
           FRONTEND_URL="$(terraform output -raw frontend_url | tr -d '\r' | xargs)"
@@ -108,9 +131,18 @@ jobs:
           echo "api_url=${API_URL}" >> "$GITHUB_OUTPUT"
           echo "frontend_url=${FRONTEND_URL}" >> "$GITHUB_OUTPUT"
 
+      - name: Terraform Plan (Destroy)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.destroy == true && steps.destroy_guard.outputs.destroy == 'true' }}
+        run: terraform plan -destroy -input=false -out=tfplan-destroy
+
+      - name: Terraform Destroy
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.destroy == true && steps.destroy_guard.outputs.destroy == 'true' }}
+        run: terraform apply -input=false -auto-approve tfplan-destroy
+
   backend:
     name: Backend (Maven + GHCR + Container App)
     needs: infra
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.destroy == true) && needs.infra.outputs.destroyed != 'true' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -181,6 +213,7 @@ jobs:
   whatsapp:
     name: WhatsApp Gateway (Node 20 + GHCR + Container App)
     needs: infra
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.destroy == true) && needs.infra.outputs.destroyed != 'true' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -259,6 +292,7 @@ jobs:
   frontend:
     name: Frontend (Vite + OpenAPI Types + Static Website)
     needs: [infra, backend]
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.destroy == true) && needs.infra.outputs.destroyed != 'true' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read

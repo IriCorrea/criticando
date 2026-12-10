@@ -97,6 +97,42 @@ paths:
         '500':
           $ref: '#/components/responses/InternalServerError'
 
+  /api/admin/whatsapp/groups/resolve-invite:
+    post:
+      tags:
+        - WhatsappLifecycle
+      operationId: resolveWhatsappGroupInvite
+      summary: Resolve um link ou código de convite de grupo do WhatsApp para o JID (@g.us)
+      description: >
+        Extrai o código de convite (URL chat.whatsapp.com, código puro ou JID direto),
+        consulta os metadados do grupo no whatsapp-gateway conectado (READY), realiza a entrada
+        automática quando o bot ainda não é membro e retorna o groupJid normalizado.
+      security:
+        - googleBearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResolveWhatsappGroupInviteRequest'
+      responses:
+        '200':
+          description: Convite de grupo resolvido com sucesso
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResolveWhatsappGroupInviteResponse'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
   /api/admin/campaigns:
     get:
       tags:
@@ -438,6 +474,38 @@ components:
           type: string
           description: Mensagem explicativa sobre o estado atual do pareamento
 
+    ResolveWhatsappGroupInviteRequest:
+      type: object
+      required:
+        - invite
+      properties:
+        invite:
+          type: string
+          minLength: 3
+          maxLength: 300
+          description: Link de convite do grupo (https://chat.whatsapp.com/...), código de convite ou JID direto (... @g.us)
+          examples:
+            - https://chat.whatsapp.com/AbCdEf1234567890
+
+    ResolveWhatsappGroupInviteResponse:
+      type: object
+      required:
+        - groupJid
+        - alreadyMember
+      properties:
+        groupJid:
+          type: string
+          description: Identificador JID resolvido do grupo/destino no WhatsApp (ex. 120363044918273645@g.us)
+        subject:
+          type: string
+          description: Nome (título) atual do grupo no WhatsApp, quando disponível
+        inviteCode:
+          type: string
+          description: Código de convite normalizado extraído do link, quando aplicável
+        alreadyMember:
+          type: boolean
+          description: Indica se o bot já fazia parte do grupo (true) ou entrou automaticamente agora (false)
+
     CreateCampaignRequest:
       type: object
       required:
@@ -454,9 +522,10 @@ components:
         whatsappTarget:
           type: string
           minLength: 3
-          maxLength: 120
-          description: Identificador do grupo ou número de destino no WhatsApp
+          maxLength: 300
+          description: Link de convite do grupo (https://chat.whatsapp.com/...), código de convite, JID do grupo (@g.us) ou número de destino no WhatsApp
           examples:
+            - https://chat.whatsapp.com/AbCdEf1234567890
             - 120363044918273645@g.us
 
     CampaignResponse:

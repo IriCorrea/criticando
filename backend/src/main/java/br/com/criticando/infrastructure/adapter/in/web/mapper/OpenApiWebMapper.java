@@ -12,11 +12,13 @@ import br.com.criticando.domain.model.Campaign;
 import br.com.criticando.domain.model.GatewayQrState;
 import br.com.criticando.domain.model.GatewayStatus;
 import br.com.criticando.domain.model.Trophy;
+import br.com.criticando.domain.model.WhatsappGroupInviteResolution;
 import br.com.criticando.infrastructure.adapter.in.web.dto.AchievementResponse;
 import br.com.criticando.infrastructure.adapter.in.web.dto.AwardTrophyRequest;
 import br.com.criticando.infrastructure.adapter.in.web.dto.CampaignResponse;
 import br.com.criticando.infrastructure.adapter.in.web.dto.CreateCampaignRequest;
 import br.com.criticando.infrastructure.adapter.in.web.dto.PublicMuralResponse;
+import br.com.criticando.infrastructure.adapter.in.web.dto.ResolveWhatsappGroupInviteResponse;
 import br.com.criticando.infrastructure.adapter.in.web.dto.TrophyResponse;
 import br.com.criticando.infrastructure.adapter.in.web.dto.WhatsappGatewayStatus;
 import br.com.criticando.infrastructure.adapter.in.web.dto.WhatsappQrResponse;
@@ -155,6 +157,18 @@ public class OpenApiWebMapper {
         response.setQrDataUrl(state.qrDataUrl());
         response.setUpdatedAt(toUtcOffsetDateTime(state.updatedAt()));
         response.setMessage(state.message());
+        return response;
+    }
+
+    public ResolveWhatsappGroupInviteResponse toResolveWhatsappGroupInviteResponse(
+            WhatsappGroupInviteResolution resolution
+    ) {
+        ResolveWhatsappGroupInviteResponse response = new ResolveWhatsappGroupInviteResponse(
+                resolution.groupJid(),
+                resolution.alreadyMember()
+        );
+        response.setSubject(resolution.subject());
+        response.setInviteCode(resolution.inviteCode());
         return response;
     }
 

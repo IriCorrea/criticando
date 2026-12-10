@@ -2,10 +2,12 @@ package br.com.criticando.application.service;
 
 import br.com.criticando.application.port.in.ManageCampaignUseCase.CreateCampaignCommand;
 import br.com.criticando.application.port.out.CampaignRepositoryPort;
+import br.com.criticando.application.port.out.WhatsappGatewayPort;
 import br.com.criticando.domain.exception.ResourceNotFoundException;
 import br.com.criticando.domain.exception.UnauthorizedCampaignAccessException;
 import br.com.criticando.domain.model.Campaign;
 import br.com.criticando.domain.model.CampaignSlug;
+import br.com.criticando.domain.model.WhatsappGroupInviteResolution;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -25,6 +27,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -35,15 +38,22 @@ class CampaignApplicationServiceTest {
     @Mock
     private CampaignRepositoryPort campaignRepositoryPort;
 
+    @Mock
+    private WhatsappGatewayPort whatsappGatewayPort;
+
     private CampaignApplicationService service;
 
     @BeforeEach
     void setUp() {
-        service = new CampaignApplicationService(campaignRepositoryPort, Clock.fixed(NOW, ZoneOffset.UTC));
+        service = new CampaignApplicationService(
+                campaignRepositoryPort,
+                whatsappGatewayPort,
+                Clock.fixed(NOW, ZoneOffset.UTC)
+        );
     }
 
     @Test
-    @DisplayName("Deve criar campanha normalizando e-mail do narrador e gerando publicSlug único")
+    @DisplayName("Deve criar campanha normalizando e-mail do narrador e gerando publicSlug único sem chamar resolveGroupInvite para JID direto")
     void shouldCreateCampaignWithNormalizedEmailAndUniqueSlug() {
         when(campaignRepositoryPort.findByPublicSlug(anyString())).thenReturn(Optional.empty());
         when(campaignRepositoryPort.save(any(Campaign.class))).thenAnswer(inv -> inv.getArgument(0));
@@ -61,6 +71,40 @@ class CampaignApplicationServiceTest {
         assertThat(created.whatsappTarget()).isEqualTo("120363044918273645@g.us");
         assertThat(created.createdAt()).isEqualTo(NOW);
         verify(campaignRepositoryPort).save(created);
+        verifyNoInteractions(whatsappGatewayPort);
+    }
+
+    @Test
+    @DisplayName("Deve resolver automaticamente link ou código de convite do grupo para groupJid ao criar campanha")
+    void shouldResolveWhatsappInviteLinkWhenCreatingCampaign() {
+        when(whatsappGatewayPort.resolveGroupInvite("https://chat.whatsapp.com/AbCdEf1234567890?mode=r_t"))
+                .thenReturn(new WhatsappGroupInviteResolution(
+                        "120363555444333@g.us",
+                        "Mesa de Baróvia",
+                        "AbCdEf1234567890",
+                        false
+                ));
+        when(campaignRepositoryPort.findByPublicSlug(anyString())).thenReturn(Optional.empty());
+        when(campaignRepositoryPort.save(any(Campaign.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        Campaign created = service.createCampaign(new CreateCampaignCommand(
+                "narrador@gmail.com",
+                "Mesa de Baróvia",
+                "  https://chat.whatsapp.com/AbCdEf1234567890?mode=r_t  "
+        ));
+
+        assertThat(created.whatsappTarget()).isEqualTo("120363555444333@g.us");
+        verify(whatsappGatewayPort).resolveGroupInvite("https://chat.whatsapp.com/AbCdEf1234567890?mode=r_t");
+    }
+
+    @Test
+    @DisplayName("Deve preservar número de telefone puramente numérico sem tentar resolver como convite")
+    void shouldNotTreatNumericPhoneAsInviteCode() {
+        assertThat(CampaignApplicationService.looksLikeGroupInvite("5511988887777")).isFalse();
+        assertThat(CampaignApplicationService.looksLikeGroupInvite("+55 11 98888-7777")).isFalse();
+        assertThat(CampaignApplicationService.looksLikeGroupInvite("120363044918273645@g.us")).isFalse();
+        assertThat(CampaignApplicationService.looksLikeGroupInvite("https://chat.whatsapp.com/AbCdEf1234567890")).isTrue();
+        assertThat(CampaignApplicationService.looksLikeGroupInvite("AbCdEf1234567890")).isTrue();
     }
 
     @Test

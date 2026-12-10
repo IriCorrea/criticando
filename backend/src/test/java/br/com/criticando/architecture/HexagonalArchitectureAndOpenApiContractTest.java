@@ -97,6 +97,8 @@ class HexagonalArchitectureAndOpenApiContractTest {
                 "br.com.criticando.infrastructure.adapter.in.web.dto.WhatsappGatewayStatus",
                 "br.com.criticando.infrastructure.adapter.in.web.dto.WhatsappStatusResponse",
                 "br.com.criticando.infrastructure.adapter.in.web.dto.WhatsappQrResponse",
+                "br.com.criticando.infrastructure.adapter.in.web.dto.ResolveWhatsappGroupInviteRequest",
+                "br.com.criticando.infrastructure.adapter.in.web.dto.ResolveWhatsappGroupInviteResponse",
                 "br.com.criticando.infrastructure.adapter.in.web.dto.CreateCampaignRequest",
                 "br.com.criticando.infrastructure.adapter.in.web.dto.CampaignResponse",
                 "br.com.criticando.infrastructure.adapter.in.web.dto.AchievementResponse",
@@ -115,6 +117,11 @@ class HexagonalArchitectureAndOpenApiContractTest {
         assertOperationSecurity(
                 Class.forName("br.com.criticando.infrastructure.adapter.in.web.api.WhatsappLifecycleApi"),
                 "getWhatsappPairingQr",
+                List.of("googleBearerAuth")
+        );
+        assertOperationSecurity(
+                Class.forName("br.com.criticando.infrastructure.adapter.in.web.api.WhatsappLifecycleApi"),
+                "resolveWhatsappGroupInvite",
                 List.of("googleBearerAuth")
         );
         assertOperationSecurity(

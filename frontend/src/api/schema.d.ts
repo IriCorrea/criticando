@@ -64,6 +64,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/whatsapp/groups/resolve-invite": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resolve um link ou código de convite de grupo do WhatsApp para o JID (@g.us)
+         * @description Extrai o código de convite (URL chat.whatsapp.com, código puro ou JID direto), consulta os metadados do grupo no whatsapp-gateway conectado (READY), realiza a entrada automática quando o bot ainda não é membro e retorna o groupJid normalizado.
+         */
+        post: operations["resolveWhatsappGroupInvite"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/campaigns": {
         parameters: {
             query?: never;
@@ -195,6 +215,23 @@ export interface components {
             /** @description Mensagem explicativa sobre o estado atual do pareamento */
             message?: string;
         };
+        ResolveWhatsappGroupInviteRequest: {
+            /**
+             * @description Link de convite do grupo (https://chat.whatsapp.com/...), código de convite ou JID direto (... @g.us)
+             * @example https://chat.whatsapp.com/AbCdEf1234567890
+             */
+            invite: string;
+        };
+        ResolveWhatsappGroupInviteResponse: {
+            /** @description Identificador JID resolvido do grupo/destino no WhatsApp (ex. 120363044918273645@g.us) */
+            groupJid: string;
+            /** @description Nome (título) atual do grupo no WhatsApp, quando disponível */
+            subject?: string;
+            /** @description Código de convite normalizado extraído do link, quando aplicável */
+            inviteCode?: string;
+            /** @description Indica se o bot já fazia parte do grupo (true) ou entrou automaticamente agora (false) */
+            alreadyMember: boolean;
+        };
         CreateCampaignRequest: {
             /**
              * @description Nome da campanha de RPG
@@ -202,7 +239,8 @@ export interface components {
              */
             name: string;
             /**
-             * @description Identificador do grupo ou número de destino no WhatsApp
+             * @description Link de convite do grupo (https://chat.whatsapp.com/...), código de convite, JID do grupo (@g.us) ou número de destino no WhatsApp
+             * @example https://chat.whatsapp.com/AbCdEf1234567890
              * @example 120363044918273645@g.us
              */
             whatsappTarget: string;
@@ -490,6 +528,35 @@ export interface operations {
             };
             401: components["responses"]["UnauthorizedError"];
             403: components["responses"]["ForbiddenError"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    resolveWhatsappGroupInvite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResolveWhatsappGroupInviteRequest"];
+            };
+        };
+        responses: {
+            /** @description Convite de grupo resolvido com sucesso */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResolveWhatsappGroupInviteResponse"];
+                };
+            };
+            400: components["responses"]["BadRequestError"];
+            401: components["responses"]["UnauthorizedError"];
+            403: components["responses"]["ForbiddenError"];
+            409: components["responses"]["ConflictError"];
             500: components["responses"]["InternalServerError"];
         };
     };
