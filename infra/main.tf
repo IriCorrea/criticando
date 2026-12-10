@@ -245,7 +245,7 @@ resource "azurerm_container_app" "whatsapp_gateway" {
 
   lifecycle {
     # min_replicas é gerenciado dinamicamente pelo Auto-Wake / Auto-Sleep (3h) do backend;
-    # image é atualizada pelo pipeline whatsapp-gateway-deploy.yml a cada release.
+    # image é atualizada pelo job whatsapp do pipeline ci-cd.yml a cada release.
     ignore_changes = [
       template[0].min_replicas,
       template[0].container[0].image,
@@ -418,7 +418,7 @@ resource "azurerm_container_app" "api" {
   }
 
   lifecycle {
-    # image é atualizada pelo pipeline backend-deploy.yml a cada release.
+    # image é atualizada pelo job backend do pipeline ci-cd.yml a cada release.
     ignore_changes = [
       template[0].container[0].image,
     ]
