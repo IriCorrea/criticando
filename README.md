@@ -20,7 +20,7 @@ Em vez de Azure Static Web Apps (`Microsoft.Web/staticSites`, indisponível em `
   - `index_document = "index.html"`
   - `error_404_document = "index.html"` (garante o fallback do React Router para rotas como `/login`, `/dashboard` e `/mural/:publicSlug`).
 - **CORS e URL do Mural na API:** configurados automaticamente pelo Terraform usando `trimsuffix(azurerm_storage_account.main.primary_web_endpoint, "/")`.
-- **Deploy contínuo (`.github/workflows/frontend-deploy.yml`):** gera tipos OpenAPI (`npm run generate:api`), compila com Vite (`npm run build`), autentica na Azure via OIDC (`azure/login@v2`) e publica `frontend/dist` no container `$web` com `az storage blob upload-batch --overwrite` (com `Cache-Control: no-cache, no-store, must-revalidate` em `index.html`).
+- **Deploy contínuo (`.github/workflows/ci-cd.yml`, job `frontend`):** gera tipos OpenAPI (`npm run generate:api`), autentica na Azure via OIDC (`azure/login@v2`), resolve automaticamente o FQDN real do Container App da API, compila com Vite (`npm run build`) e publica `frontend/dist` no container `$web` com `az storage blob upload-batch --overwrite` (com `Cache-Control: no-cache, no-store, must-revalidate` em `index.html`).
 
 ---
 
@@ -52,23 +52,22 @@ Em vez de Azure Static Web Apps (`Microsoft.Web/staticSites`, indisponível em `
   - `TF_STATE_CONTAINER`
   - `TF_STATE_KEY`
   - `TF_STATE_USE_AZUREAD` (opcional, padrão `false`)
-- Compute e Frontend:
+- Compute:
   - `CONTAINER_APP_ENVIRONMENT_NAME`
   - `API_CONTAINER_APP_NAME`
   - `WHATSAPP_CONTAINER_APP_NAME`
-  - `VITE_API_BASE_URL` (URL pública HTTPS retornada pelo output `api_url` do Terraform)
 - Opcionais:
   - `WHATSAPP_AUTO_SLEEP_IDLE_HOURS` (padrão `3`)
   - `WHATSAPP_LOG_LEVEL` (padrão `info`)
   - `EXTRA_CORS_ALLOWED_ORIGINS` (ex.: `http://localhost:5173` para testes locais contra a API)
   - `API_CONTAINER_IMAGE` / `WHATSAPP_CONTAINER_IMAGE` (padrão `ghcr.io/<owner-lowercase>/criticando-backend:latest` e `criticando-whatsapp-gateway:latest`)
 
-### 3. Ordem recomendada dos pipelines (`.github/workflows/`)
-1. **Publicar imagens iniciais (ou rodar `backend-deploy.yml` e `whatsapp-gateway-deploy.yml`):** garante que as imagens existam no GHCR.
-2. **`infra-deploy.yml` (`infra/**`):** executa `terraform plan/apply`, habilita o Static Website (`$web`), provisiona os Container Apps + RBAC e exibe os outputs `api_url` e `frontend_url`.
-3. **Atualizar `VITE_API_BASE_URL`** nas GitHub Variables com o valor de `api_url`.
-4. **Configurar Origens JavaScript autorizadas no Google OAuth** (ver seção abaixo).
-5. **`frontend-deploy.yml` (`frontend/**`):** compila o Vite e envia `frontend/dist` para `$web`.
+### 3. Pipeline único (`.github/workflows/ci-cd.yml`)
+Executado em `push` na `main` ou `workflow_dispatch`, com 4 jobs encadeados na mesma execução:
+1. **`infra`:** executa `terraform plan/apply` via OIDC, habilita o Static Website (`$web`), provisiona os Container Apps + RBAC e exporta os outputs `api_url` e `frontend_url`.
+2. **`backend` (`needs: infra`):** roda `./mvnw clean test`, publica a imagem no GHCR e atualiza o Container App da API.
+3. **`whatsapp` (`needs: infra`):** roda `npm run check && npm test`, publica a imagem no GHCR e atualiza o Container App do gateway WhatsApp.
+4. **`frontend` (`needs: [infra, backend]`):** resolve automaticamente a URL pública da API na Azure, gera os tipos OpenAPI, compila o Vite e envia `frontend/dist` para `$web`.
 
 ### 4. Google OAuth 2.0 — Origens JavaScript autorizadas
 No **Google Cloud Console** → *APIs e Serviços* → *Credenciais* → seu *ID do cliente OAuth 2.0 (Aplicativo da Web)*, adicione em **Origens JavaScript autorizadas** (*Authorized JavaScript origins*):

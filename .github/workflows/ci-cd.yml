@@ -1,0 +1,361 @@
+name: Criticando CI/CD
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: criticando-ci-cd-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  infra:
+    name: Infra (Terraform + OIDC)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      api_url: ${{ steps.tf_outputs.outputs.api_url }}
+      frontend_url: ${{ steps.tf_outputs.outputs.frontend_url }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: infra
+    env:
+      # Autenticação Azure via OIDC (sem Client Secret estático)
+      ARM_USE_OIDC: "true"
+      ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+      ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      # Infraestrutura base via GitHub Secrets e Variables
+      TF_VAR_location: ${{ vars.AZURE_LOCATION }}
+      TF_VAR_resource_group_name: ${{ vars.RESOURCE_GROUP_NAME }}
+      TF_VAR_storage_account_name: ${{ secrets.STORAGE_ACCOUNT_NAME }}
+      TF_VAR_blob_container_name: ${{ vars.BLOB_CONTAINER_NAME }}
+      TF_VAR_file_share_name: ${{ vars.FILE_SHARE_NAME }}
+      TF_VAR_file_share_quota_gb: ${{ vars.FILE_SHARE_QUOTA_GB }}
+      TF_VAR_cosmosdb_account_name: ${{ secrets.COSMOSDB_ACCOUNT_NAME }}
+      TF_VAR_cosmosdb_free_tier_enabled: ${{ vars.COSMOSDB_FREE_TIER_ENABLED }}
+
+      # Compute (Container Apps), Storage Static Website e segredos da aplicação
+      TF_VAR_container_app_environment_name: ${{ vars.CONTAINER_APP_ENVIRONMENT_NAME }}
+      TF_VAR_api_container_app_name: ${{ vars.API_CONTAINER_APP_NAME }}
+      TF_VAR_whatsapp_container_app_name: ${{ vars.WHATSAPP_CONTAINER_APP_NAME }}
+      TF_VAR_whatsapp_auto_sleep_idle_hours: ${{ vars.WHATSAPP_AUTO_SLEEP_IDLE_HOURS || '3' }}
+      TF_VAR_whatsapp_log_level: ${{ vars.WHATSAPP_LOG_LEVEL || 'info' }}
+      TF_VAR_extra_cors_allowed_origins: ${{ vars.EXTRA_CORS_ALLOWED_ORIGINS || '' }}
+      TF_VAR_google_client_id: ${{ secrets.GOOGLE_CLIENT_ID }}
+      TF_VAR_whatsapp_api_key: ${{ secrets.WHATSAPP_API_KEY }}
+      TF_VAR_webhook_api_key: ${{ secrets.WEBHOOK_API_KEY }}
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Resolve Lowercase GHCR Image Defaults
+        env:
+          CUSTOM_API_IMAGE: ${{ vars.API_CONTAINER_IMAGE }}
+          CUSTOM_WHATSAPP_IMAGE: ${{ vars.WHATSAPP_CONTAINER_IMAGE }}
+        run: |
+          OWNER_LOWER="${GITHUB_REPOSITORY_OWNER,,}"
+          echo "TF_VAR_api_container_image=${CUSTOM_API_IMAGE:-ghcr.io/${OWNER_LOWER}/criticando-backend:latest}" >> "$GITHUB_ENV"
+          echo "TF_VAR_whatsapp_container_image=${CUSTOM_WHATSAPP_IMAGE:-ghcr.io/${OWNER_LOWER}/criticando-whatsapp-gateway:latest}" >> "$GITHUB_ENV"
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+
+      - name: Terraform Format Check
+        run: terraform fmt -check -recursive
+
+      - name: Terraform Init (Remote State via OIDC)
+        env:
+          BACKEND_RG: ${{ secrets.TF_STATE_RG }}
+          BACKEND_SA: ${{ secrets.TF_STATE_SA }}
+          BACKEND_CONTAINER: ${{ vars.TF_STATE_CONTAINER }}
+          BACKEND_KEY: ${{ vars.TF_STATE_KEY }}
+          BACKEND_USE_AZUREAD: ${{ vars.TF_STATE_USE_AZUREAD || 'false' }}
+        run: |
+          terraform init -input=false \
+            -backend-config="resource_group_name=${BACKEND_RG}" \
+            -backend-config="storage_account_name=${BACKEND_SA}" \
+            -backend-config="container_name=${BACKEND_CONTAINER}" \
+            -backend-config="key=${BACKEND_KEY}" \
+            -backend-config="use_oidc=true" \
+            -backend-config="use_azuread_auth=${BACKEND_USE_AZUREAD}"
+
+      - name: Terraform Validate
+        run: terraform validate
+
+      - name: Terraform Plan
+        run: terraform plan -input=false -out=tfplan
+
+      - name: Terraform Apply
+        run: terraform apply -input=false -auto-approve tfplan
+
+      - name: Export Terraform Outputs
+        id: tf_outputs
+        run: |
+          API_URL="$(terraform output -raw api_url | tr -d '\r' | xargs)"
+          FRONTEND_URL="$(terraform output -raw frontend_url | tr -d '\r' | xargs)"
+          echo "Terraform output api_url: ${API_URL}"
+          echo "Terraform output frontend_url: ${FRONTEND_URL}"
+          echo "api_url=${API_URL}" >> "$GITHUB_OUTPUT"
+          echo "frontend_url=${FRONTEND_URL}" >> "$GITHUB_OUTPUT"
+
+  backend:
+    name: Backend (Maven + GHCR + Container App)
+    needs: infra
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Run Maven Clean Test
+        working-directory: backend
+        run: chmod +x mvnw && ./mvnw -B clean test
+
+      - name: Compute Lowercase Image Reference
+        run: |
+          OWNER_LOWER="${GITHUB_REPOSITORY_OWNER,,}"
+          IMAGE_NAME="ghcr.io/${OWNER_LOWER}/criticando-backend"
+          echo "IMAGE_NAME=${IMAGE_NAME}" >> "$GITHUB_ENV"
+          echo "IMAGE_TAG=${GITHUB_SHA}" >> "$GITHUB_ENV"
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to GitHub Container Registry (GHCR)
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and Push Backend Docker Image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: backend/Dockerfile
+          push: true
+          tags: |
+            ${{ env.IMAGE_NAME }}:${{ env.IMAGE_TAG }}
+            ${{ env.IMAGE_NAME }}:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Azure Login (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Update Backend Azure Container App Revision
+        env:
+          RESOURCE_GROUP_NAME: ${{ vars.RESOURCE_GROUP_NAME }}
+          API_CONTAINER_APP_NAME: ${{ vars.API_CONTAINER_APP_NAME }}
+        run: |
+          az containerapp update \
+            --name "${API_CONTAINER_APP_NAME}" \
+            --resource-group "${RESOURCE_GROUP_NAME}" \
+            --image "${IMAGE_NAME}:${IMAGE_TAG}"
+
+  whatsapp:
+    name: WhatsApp Gateway (Node 20 + GHCR + Container App)
+    needs: infra
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: whatsapp-gateway/package-lock.json
+
+      - name: Install Dependencies
+        working-directory: whatsapp-gateway
+        run: npm ci
+
+      - name: Run Syntax Check
+        working-directory: whatsapp-gateway
+        run: npm run check
+
+      - name: Run Tests
+        working-directory: whatsapp-gateway
+        run: npm test
+
+      - name: Compute Lowercase Image Reference
+        run: |
+          OWNER_LOWER="${GITHUB_REPOSITORY_OWNER,,}"
+          IMAGE_NAME="ghcr.io/${OWNER_LOWER}/criticando-whatsapp-gateway"
+          echo "IMAGE_NAME=${IMAGE_NAME}" >> "$GITHUB_ENV"
+          echo "IMAGE_TAG=${GITHUB_SHA}" >> "$GITHUB_ENV"
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to GitHub Container Registry (GHCR)
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and Push WhatsApp Gateway Docker Image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./whatsapp-gateway
+          file: whatsapp-gateway/Dockerfile
+          push: true
+          tags: |
+            ${{ env.IMAGE_NAME }}:${{ env.IMAGE_TAG }}
+            ${{ env.IMAGE_NAME }}:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Azure Login (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Update WhatsApp Gateway Azure Container App Revision
+        env:
+          RESOURCE_GROUP_NAME: ${{ vars.RESOURCE_GROUP_NAME }}
+          WHATSAPP_CONTAINER_APP_NAME: ${{ vars.WHATSAPP_CONTAINER_APP_NAME }}
+        run: |
+          az containerapp update \
+            --name "${WHATSAPP_CONTAINER_APP_NAME}" \
+            --resource-group "${RESOURCE_GROUP_NAME}" \
+            --image "${IMAGE_NAME}:${IMAGE_TAG}"
+
+  frontend:
+    name: Frontend (Vite + OpenAPI Types + Static Website)
+    needs: [infra, backend]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install Dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Generate OpenAPI TypeScript Contract
+        working-directory: frontend
+        run: npm run generate:api
+
+      - name: Azure Login (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Resolve Backend API URL
+        env:
+          RESOURCE_GROUP_NAME: ${{ vars.RESOURCE_GROUP_NAME }}
+          API_CONTAINER_APP_NAME: ${{ vars.API_CONTAINER_APP_NAME }}
+          TERRAFORM_API_URL: ${{ needs.infra.outputs.api_url }}
+          FALLBACK_API_URL: ""
+        run: |
+          RAW_API_URL=""
+
+          if [ -n "${RESOURCE_GROUP_NAME}" ] && [ -n "${API_CONTAINER_APP_NAME}" ]; then
+            LIVE_FQDN="$(az containerapp show \
+              --name "${API_CONTAINER_APP_NAME}" \
+              --resource-group "${RESOURCE_GROUP_NAME}" \
+              --query 'properties.configuration.ingress.fqdn' -o tsv 2>/dev/null || true)"
+            LIVE_FQDN="$(echo "${LIVE_FQDN}" | tr -d '\r' | xargs)"
+            if [ -n "${LIVE_FQDN}" ]; then
+              RAW_API_URL="https://${LIVE_FQDN}"
+            fi
+          fi
+
+          if [ -z "${RAW_API_URL}" ] && [ -n "${TERRAFORM_API_URL}" ]; then
+            RAW_API_URL="${TERRAFORM_API_URL}"
+          fi
+
+          if [ -z "${RAW_API_URL}" ]; then
+            RAW_API_URL="${FALLBACK_API_URL}"
+          fi
+
+          # Normaliza protocolo duplicado e barra final
+          NORMALIZED_URL="$(echo "${RAW_API_URL}" | tr -d '\r' | xargs | sed -E 's#^(https?://)+#https://#I; s#/+$##')"
+          if [[ ! "${NORMALIZED_URL}" =~ ^https?:// ]]; then
+            NORMALIZED_URL="https://${NORMALIZED_URL}"
+          fi
+
+          echo "Resolved API URL for frontend build: ${NORMALIZED_URL}"
+          echo "RESOLVED_API_URL=${NORMALIZED_URL}" >> "$GITHUB_ENV"
+
+      - name: Build Production Bundle
+        working-directory: frontend
+        env:
+          VITE_API_BASE_URL: ${{ env.RESOLVED_API_URL }}
+          VITE_API_URL: ${{ env.RESOLVED_API_URL }}
+          VITE_GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID || vars.VITE_GOOGLE_CLIENT_ID }}
+        run: npm run build
+
+      - name: Upload Static Bundle to Azure Storage ($web)
+        env:
+          RESOURCE_GROUP_NAME: ${{ vars.RESOURCE_GROUP_NAME }}
+          STORAGE_ACCOUNT_NAME: ${{ secrets.STORAGE_ACCOUNT_NAME }}
+        run: |
+          ACCOUNT_KEY="$(az storage account keys list \
+            --resource-group "${RESOURCE_GROUP_NAME}" \
+            --account-name "${STORAGE_ACCOUNT_NAME}" \
+            --query '[0].value' -o tsv)"
+          echo "::add-mask::${ACCOUNT_KEY}"
+
+          az storage blob upload-batch \
+            --account-name "${STORAGE_ACCOUNT_NAME}" \
+            --account-key "${ACCOUNT_KEY}" \
+            -d '$web' \
+            -s frontend/dist \
+            --overwrite
+
+          az storage blob update \
+            --account-name "${STORAGE_ACCOUNT_NAME}" \
+            --account-key "${ACCOUNT_KEY}" \
+            --container-name '$web' \
+            --name index.html \
+            --content-cache-control 'no-cache, no-store, must-revalidate'
