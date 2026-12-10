@@ -26,8 +26,10 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 @Component
@@ -153,16 +155,14 @@ public class DefaultAchievementsSeeder implements ApplicationRunner {
                 }
             }
 
-            Set<String> existingIds = existingGlobals.stream()
-                    .map(Achievement::id)
-                    .filter(id -> !LEGACY_OBSOLETE_IDS.contains(id))
-                    .collect(Collectors.toSet());
+            Map<String, Achievement> existingById = existingGlobals.stream()
+                    .filter(existing -> !LEGACY_OBSOLETE_IDS.contains(existing.id()))
+                    .collect(Collectors.toMap(Achievement::id, Function.identity(), (first, second) -> first));
 
-            int seededCount = 0;
+            int createdCount = 0;
+            int updatedCount = 0;
             for (SeedDefinition seed : DEFAULT_SEEDS) {
-                if (existingIds.contains(seed.id())) {
-                    continue;
-                }
+                boolean alreadyExists = existingById.containsKey(seed.id());
 
                 byte[] pngBytes = loadSeedArtworkPng(seed);
                 byte[] webpBytes = stickerConverterPort.convertToWebpSticker(pngBytes);
@@ -188,13 +188,19 @@ public class DefaultAchievementsSeeder implements ApplicationRunner {
                         Achievement.SYSTEM_CREATOR
                 );
                 achievementRepositoryPort.save(globalAchievement);
-                seededCount++;
+
+                if (alreadyExists) {
+                    updatedCount++;
+                } else {
+                    createdCount++;
+                }
             }
 
-            if (removedLegacyCount > 0 || seededCount > 0) {
+            if (removedLegacyCount > 0 || createdCount > 0 || updatedCount > 0) {
                 log.info(
-                        "DefaultAchievementsSeeder sincronizou catálogo GLOBAL: {} criadas, {} legadas removidas.",
-                        seededCount,
+                        "DefaultAchievementsSeeder sincronizou catálogo GLOBAL: {} criadas, {} atualizadas, {} legadas removidas.",
+                        createdCount,
+                        updatedCount,
                         removedLegacyCount
                 );
             }
