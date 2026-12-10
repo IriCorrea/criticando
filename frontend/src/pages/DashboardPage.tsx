@@ -286,12 +286,15 @@ export function DashboardPage() {
     });
   }
 
-  function handleQuickSendSelect(achievement: AchievementResponse) {
-    setSelectedAchievementId(achievement.id);
-    window.scrollTo({ top: 0, behavior: "smooth" });
-    window.setTimeout(() => {
-      playerInputRef.current?.focus();
-    }, 200);
+  function handleAchievementDeleted(deleted: AchievementResponse) {
+    setEditingAchievement((current) => (current?.id === deleted.id ? null : current));
+    setAchievements((previous) => {
+      const remaining = previous.filter((item) => item.id !== deleted.id);
+      setSelectedAchievementId((currentId) =>
+        currentId === deleted.id ? (remaining[0]?.id ?? null) : currentId,
+      );
+      return remaining;
+    });
   }
 
   async function handleCopyMuralLink() {
@@ -602,8 +605,8 @@ export function DashboardPage() {
               activeTab={activeTab}
               onTabChange={setActiveTab}
               onSelectAchievement={(item) => setSelectedAchievementId(item.id)}
-              onQuickSendSelect={handleQuickSendSelect}
               onEditAchievement={(item) => setEditingAchievement(item)}
+              onDeleteAchievement={handleAchievementDeleted}
               onOpenCreateModal={() => setAchievementModalOpen(true)}
               onRetry={() => void loadAchievements()}
             />
