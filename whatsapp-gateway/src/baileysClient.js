@@ -8,8 +8,193 @@ import makeWASocket, {
 import qrcodeTerminal from 'qrcode-terminal';
 import { forwardIncomingCommands } from './webhookForwarder.js';
 import { normalizeWhatsappJid } from './jid.js';
+import {
+  GroupInviteError,
+  normalizeBaileysUserJid,
+  parseGroupInviteInput
+} from './invite.js';
 import { fetchAndConvertSticker } from './sticker.js';
 import { createBlobSessionStore } from './sessionStore.js';
+
+function extractBaileysStatusCode(err) {
+  if (!err) {
+    return null;
+  }
+  const candidates = [err?.output?.statusCode, err?.data, err?.statusCode];
+  for (const candidate of candidates) {
+    if (typeof candidate === 'number' && Number.isFinite(candidate)) {
+      return candidate;
+    }
+    if (typeof candidate === 'string' && /^\d+$/.test(candidate)) {
+      return Number(candidate);
+    }
+  }
+  return null;
+}
+
+function isSelfMemberOfGroup(info, user) {
+  if (!Array.isArray(info?.participants) || !user) {
+    return false;
+  }
+  const selfIds = new Set(
+    [normalizeBaileysUserJid(user.id), normalizeBaileysUserJid(user.lid)].filter(Boolean)
+  );
+  if (selfIds.size === 0) {
+    return false;
+  }
+
+  return info.participants.some((participant) => {
+    const participantIds = [
+      normalizeBaileysUserJid(participant?.id),
+      normalizeBaileysUserJid(participant?.phoneNumber),
+      normalizeBaileysUserJid(participant?.lid)
+    ].filter(Boolean);
+    return participantIds.some((id) => selfIds.has(id));
+  });
+}
+
+export async function resolveGroupInviteWithSocket({
+  socket,
+  connected,
+  latestQr = null,
+  input,
+  logger
+}) {
+  if (!socket || !connected) {
+    const currentState = latestQr ? 'QR_PENDING' : 'STARTING';
+    throw new GroupInviteError(
+      'WHATSAPP_NOT_READY',
+      `Sessão do WhatsApp não está pronta (${currentState}). Conecte/pareie o WhatsApp antes de resolver convites de grupo.`,
+      409
+    );
+  }
+
+  const parsed = parseGroupInviteInput(input);
+  if (parsed.type === 'jid') {
+    return {
+      groupJid: parsed.groupJid,
+      subject: null,
+      inviteCode: null,
+      alreadyMember: true
+    };
+  }
+
+  const { inviteCode } = parsed;
+  let info;
+  try {
+    info = await socket.groupGetInviteInfo(inviteCode);
+  } catch (err) {
+    const statusCode = extractBaileysStatusCode(err);
+    const errMsg = String(err?.message || '').toLowerCase();
+    logger?.warn?.({ err, statusCode, inviteCode }, 'Falha ao consultar metadados do convite de grupo.');
+
+    if (
+      statusCode === 400 ||
+      statusCode === 404 ||
+      statusCode === 410 ||
+      errMsg.includes('item-not-found') ||
+      errMsg.includes('gone') ||
+      errMsg.includes('not-acceptable') ||
+      errMsg.includes('bad-request') ||
+      errMsg.includes('invalid') ||
+      errMsg.includes('revoked') ||
+      errMsg.includes('expired')
+    ) {
+      throw new GroupInviteError(
+        'INVALID_GROUP_INVITE',
+        'Link ou código de convite inválido, revogado ou expirado.',
+        400
+      );
+    }
+
+    throw new GroupInviteError(
+      'WHATSAPP_GROUP_RESOLVE_ERROR',
+      err?.message || 'Não foi possível consultar os metadados do grupo no WhatsApp.',
+      502
+    );
+  }
+
+  let groupJid = typeof info?.id === 'string' && info.id.trim() ? info.id.trim() : null;
+  const subject =
+    typeof info?.subject === 'string' && info.subject.trim() ? info.subject.trim() : null;
+  let alreadyMember = isSelfMemberOfGroup(info, socket.user);
+
+  if (!alreadyMember) {
+    try {
+      const acceptedJid = await socket.groupAcceptInvite(inviteCode);
+      if (typeof acceptedJid === 'string' && acceptedJid.includes('@')) {
+        groupJid = acceptedJid.trim();
+      } else if (!acceptedJid && info?.joinApprovalMode) {
+        throw new GroupInviteError(
+          'GROUP_APPROVAL_REQUIRED',
+          'Este grupo exige aprovação de um administrador. A solicitação foi enviada; aprove a entrada do bot no WhatsApp e valide novamente.',
+          409,
+          { groupJid, subject, inviteCode }
+        );
+      }
+    } catch (err) {
+      if (err instanceof GroupInviteError) {
+        throw err;
+      }
+
+      const statusCode = extractBaileysStatusCode(err);
+      const errMsg = String(err?.message || '').toLowerCase();
+      logger?.warn?.({ err, statusCode, inviteCode }, 'Falha ao aceitar convite de grupo no WhatsApp.');
+
+      if (statusCode === 409 || errMsg.includes('already') || errMsg.includes('conflict')) {
+        alreadyMember = true;
+      } else if (
+        statusCode === 403 ||
+        errMsg.includes('not-authorized') ||
+        errMsg.includes('forbidden') ||
+        errMsg.includes('approval') ||
+        errMsg.includes('admin')
+      ) {
+        throw new GroupInviteError(
+          'GROUP_APPROVAL_REQUIRED',
+          'Este grupo exige aprovação de um administrador ou restringe a entrada por link. Aprove a entrada do bot no WhatsApp e tente novamente.',
+          409,
+          { groupJid, subject, inviteCode }
+        );
+      } else if (
+        statusCode === 400 ||
+        statusCode === 404 ||
+        statusCode === 410 ||
+        errMsg.includes('item-not-found') ||
+        errMsg.includes('gone') ||
+        errMsg.includes('revoked') ||
+        errMsg.includes('expired')
+      ) {
+        throw new GroupInviteError(
+          'INVALID_GROUP_INVITE',
+          'Link ou código de convite inválido, revogado ou expirado.',
+          400
+        );
+      } else {
+        throw new GroupInviteError(
+          'WHATSAPP_GROUP_RESOLVE_ERROR',
+          err?.message || 'Não foi possível entrar no grupo do WhatsApp pelo convite informado.',
+          502
+        );
+      }
+    }
+  }
+
+  if (!groupJid) {
+    throw new GroupInviteError(
+      'WHATSAPP_GROUP_RESOLVE_ERROR',
+      'O WhatsApp não retornou o identificador (JID) do grupo para este convite.',
+      502
+    );
+  }
+
+  return {
+    groupJid,
+    subject,
+    inviteCode,
+    alreadyMember
+  };
+}
 
 export async function createBaileysGateway({ config, logger, sessionStore }) {
   fs.mkdirSync(config.sessionDir, { recursive: true });
@@ -156,6 +341,15 @@ export async function createBaileysGateway({ config, logger, sessionStore }) {
         return 'QR_PENDING';
       }
       return 'STARTING';
+    },
+    async resolveGroupInvite(input) {
+      return resolveGroupInviteWithSocket({
+        socket,
+        connected,
+        latestQr,
+        input,
+        logger
+      });
     },
     async sendSticker(rawTarget, stickerUrl) {
       if (!socket || !connected) {

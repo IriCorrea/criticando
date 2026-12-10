@@ -3,6 +3,10 @@ import type { components, operations, paths } from "./schema";
 export type WhatsappGatewayStatus = components["schemas"]["WhatsappGatewayStatus"];
 export type WhatsappStatusResponse = components["schemas"]["WhatsappStatusResponse"];
 export type WhatsappQrResponse = components["schemas"]["WhatsappQrResponse"];
+export type ResolveWhatsappGroupInviteRequest =
+  components["schemas"]["ResolveWhatsappGroupInviteRequest"];
+export type ResolveWhatsappGroupInviteResponse =
+  components["schemas"]["ResolveWhatsappGroupInviteResponse"];
 export type WhatsappStatus =
   paths["/api/admin/whatsapp/status"]["get"]["responses"][200]["content"]["application/json"];
 export type CampaignResponse = components["schemas"]["CampaignResponse"];
@@ -140,6 +144,18 @@ export function getWhatsappPairingQr(
   token: string,
 ): Promise<operations["getWhatsappPairingQr"]["responses"][200]["content"]["application/json"]> {
   return adminRequest("/api/admin/whatsapp/qr", "get", token);
+}
+
+export function resolveWhatsappGroupInvite(
+  token: string,
+  payload: operations["resolveWhatsappGroupInvite"]["requestBody"]["content"]["application/json"],
+): Promise<operations["resolveWhatsappGroupInvite"]["responses"][200]["content"]["application/json"]> {
+  return adminRequest(
+    "/api/admin/whatsapp/groups/resolve-invite",
+    "post",
+    token,
+    JSON.stringify(payload),
+  );
 }
 
 export function listCampaigns(

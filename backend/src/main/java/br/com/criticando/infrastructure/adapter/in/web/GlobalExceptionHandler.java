@@ -4,6 +4,7 @@ import br.com.criticando.domain.exception.DomainException;
 import br.com.criticando.domain.exception.ResourceNotFoundException;
 import br.com.criticando.domain.exception.TrophyAlreadyAwardedException;
 import br.com.criticando.domain.exception.UnauthorizedCampaignAccessException;
+import br.com.criticando.domain.exception.WhatsappGatewayStateException;
 import br.com.criticando.infrastructure.adapter.in.web.dto.ErrorResponse;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.ConstraintViolationException;
@@ -44,6 +45,14 @@ public class GlobalExceptionHandler {
             HttpServletRequest request
     ) {
         return buildResponse(HttpStatus.CONFLICT, "TROPHY_ALREADY_AWARDED", ex.getMessage(), request);
+    }
+
+    @ExceptionHandler(WhatsappGatewayStateException.class)
+    public ResponseEntity<ErrorResponse> handleWhatsappGatewayState(
+            WhatsappGatewayStateException ex,
+            HttpServletRequest request
+    ) {
+        return buildResponse(HttpStatus.CONFLICT, ex.errorCode(), ex.getMessage(), request);
     }
 
     @ExceptionHandler(UnauthorizedCampaignAccessException.class)

@@ -432,9 +432,75 @@ class WhatsappAndArmLifecycleAdaptersTest {
         org.assertj.core.api.Assertions.assertThatThrownBy(
                 () -> decorator.sendTextMessage("120363000@g.us", "Olá")
         )
-                .isInstanceOf(br.com.criticando.domain.exception.DomainException.class)
+                .isInstanceOf(br.com.criticando.domain.exception.WhatsappGatewayStateException.class)
+                .hasMessageContaining("QR_PENDING");
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                () -> decorator.resolveGroupInvite("https://chat.whatsapp.com/AbCdEf1234567890")
+        )
+                .isInstanceOf(br.com.criticando.domain.exception.WhatsappGatewayStateException.class)
                 .hasMessageContaining("QR_PENDING");
 
         org.mockito.Mockito.verifyNoInteractions(rawDelegate);
+    }
+
+    @Test
+    @DisplayName("EvolutionWhatsappAdapter deve resolver convite via POST /api/groups/resolve-invite e mapear 409 e 400")
+    void shouldResolveGroupInviteAndMapErrorsInEvolutionAdapter() {
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+
+        EvolutionWhatsappAdapter adapter = new EvolutionWhatsappAdapter(builder, buildProperties());
+
+        server.expect(requestTo("http://whatsapp-gateway.internal:3001/api/groups/resolve-invite"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(header("X-Api-Key", "wa-secret-key"))
+                .andExpect(header("x-gateway-token", "wa-secret-key"))
+                .andExpect(content().string(containsString("https://chat.whatsapp.com/AbCdEf1234567890")))
+                .andRespond(withSuccess("""
+                        {
+                          "groupJid": "120363555444333@g.us",
+                          "subject": "Taverna do Dragão",
+                          "inviteCode": "AbCdEf1234567890",
+                          "alreadyMember": false
+                        }
+                        """, MediaType.APPLICATION_JSON));
+
+        var resolved = adapter.resolveGroupInvite("https://chat.whatsapp.com/AbCdEf1234567890");
+        assertThat(resolved.groupJid()).isEqualTo("120363555444333@g.us");
+        assertThat(resolved.subject()).isEqualTo("Taverna do Dragão");
+        assertThat(resolved.inviteCode()).isEqualTo("AbCdEf1234567890");
+        assertThat(resolved.alreadyMember()).isFalse();
+        server.verify();
+
+        // 409 WHATSAPP_NOT_READY -> WhatsappGatewayStateException
+        server.reset();
+        server.expect(requestTo("http://whatsapp-gateway.internal:3001/api/groups/resolve-invite"))
+                .andExpect(method(HttpMethod.POST))
+                .andRespond(withStatus(HttpStatus.CONFLICT)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .body("{\"error\":\"WHATSAPP_NOT_READY\",\"message\":\"Bot desconectado.\"}"));
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                () -> adapter.resolveGroupInvite("https://chat.whatsapp.com/AbCdEf1234567890")
+        )
+                .isInstanceOf(br.com.criticando.domain.exception.WhatsappGatewayStateException.class)
+                .hasMessageContaining("Bot desconectado");
+        server.verify();
+
+        // 400 INVALID_GROUP_INVITE -> DomainException
+        server.reset();
+        server.expect(requestTo("http://whatsapp-gateway.internal:3001/api/groups/resolve-invite"))
+                .andExpect(method(HttpMethod.POST))
+                .andRespond(withStatus(HttpStatus.BAD_REQUEST)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .body("{\"error\":\"INVALID_GROUP_INVITE\",\"message\":\"Convite expirado.\"}"));
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                () -> adapter.resolveGroupInvite("https://chat.whatsapp.com/ExpiredCode12345")
+        )
+                .isInstanceOf(br.com.criticando.domain.exception.DomainException.class)
+                .hasMessageContaining("Convite expirado");
+        server.verify();
     }
 }

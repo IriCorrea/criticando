@@ -5,6 +5,7 @@ import br.com.criticando.application.port.in.ManageAchievementUseCase;
 import br.com.criticando.application.port.in.ManageCampaignUseCase;
 import br.com.criticando.application.port.in.ProcessWhatsappCommandUseCase;
 import br.com.criticando.application.port.in.QueryPublicMuralUseCase;
+import br.com.criticando.application.port.in.ResolveWhatsappGroupInviteUseCase;
 import br.com.criticando.application.port.in.WhatsappLifecycleUseCase;
 import br.com.criticando.application.port.out.AchievementRepositoryPort;
 import br.com.criticando.application.port.out.CampaignRepositoryPort;
@@ -20,6 +21,7 @@ import br.com.criticando.application.service.MuralCommandStrategy;
 import br.com.criticando.application.service.PublicMuralQueryService;
 import br.com.criticando.application.service.WhatsappCommandApplicationService;
 import br.com.criticando.application.service.WhatsappCommandStrategy;
+import br.com.criticando.application.service.WhatsappGroupInviteApplicationService;
 import br.com.criticando.application.service.WhatsappLifecycleApplicationService;
 import br.com.criticando.infrastructure.adapter.out.whatsapp.AutoWakeWhatsappDecorator;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -69,11 +71,19 @@ public class UseCaseConfig {
     }
 
     @Bean
+    public ResolveWhatsappGroupInviteUseCase resolveWhatsappGroupInviteUseCase(
+            WhatsappGatewayPort whatsappGatewayPort
+    ) {
+        return new WhatsappGroupInviteApplicationService(whatsappGatewayPort);
+    }
+
+    @Bean
     public ManageCampaignUseCase manageCampaignUseCase(
             CampaignRepositoryPort campaignRepositoryPort,
+            ResolveWhatsappGroupInviteUseCase resolveWhatsappGroupInviteUseCase,
             Clock clock
     ) {
-        return new CampaignApplicationService(campaignRepositoryPort, clock);
+        return new CampaignApplicationService(campaignRepositoryPort, resolveWhatsappGroupInviteUseCase, clock);
     }
 
     @Bean

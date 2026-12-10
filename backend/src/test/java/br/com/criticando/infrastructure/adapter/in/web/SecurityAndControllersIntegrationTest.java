@@ -286,6 +286,75 @@ class SecurityAndControllersIntegrationTest {
                                 """))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.processed").value(true));
+
+        // 12. Resolução de convite de grupo (/api/admin/whatsapp/groups/resolve-invite) protegida por JWT
+        mockMvc.perform(post("/api/admin/whatsapp/groups/resolve-invite")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"invite\":\"https://chat.whatsapp.com/AbCdEf1234567890\"}"))
+                .andExpect(status().isUnauthorized());
+
+        org.mockito.Mockito.when(rawWhatsappGatewayAdapter.resolveGroupInvite("https://chat.whatsapp.com/AbCdEf1234567890"))
+                .thenReturn(new br.com.criticando.domain.model.WhatsappGroupInviteResolution(
+                        "120363555000111@g.us",
+                        "Grupo da Mesa",
+                        "AbCdEf1234567890",
+                        false
+                ));
+
+        mockMvc.perform(post("/api/admin/whatsapp/groups/resolve-invite")
+                        .with(jwt().jwt(j -> j.claim("email", "narrador@rpg.com")))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"invite\":\"https://chat.whatsapp.com/AbCdEf1234567890\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.groupJid").value("120363555000111@g.us"))
+                .andExpect(jsonPath("$.subject").value("Grupo da Mesa"))
+                .andExpect(jsonPath("$.inviteCode").value("AbCdEf1234567890"))
+                .andExpect(jsonPath("$.alreadyMember").value(false));
+
+        // 13. Criação de campanha aceitando diretamente o link de convite e salvando o groupJid resolvido
+        mockMvc.perform(post("/api/admin/campaigns")
+                        .with(jwt().jwt(j -> j.claim("email", "narrador@rpg.com")))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "name": "Campanha via Convite",
+                                  "whatsappTarget": "https://chat.whatsapp.com/AbCdEf1234567890"
+                                }
+                                """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.whatsappTarget").value("120363555000111@g.us"));
+
+        // 14. Erro de estado do gateway (WHATSAPP_NOT_READY) retorna 409 Conflict com código estruturado
+        org.mockito.Mockito.when(rawWhatsappGatewayAdapter.resolveGroupInvite("https://chat.whatsapp.com/OfflineBotCode1234"))
+                .thenThrow(new br.com.criticando.domain.exception.WhatsappGatewayStateException(
+                        "WHATSAPP_NOT_READY",
+                        "Sessão do WhatsApp ainda não está conectada."
+                ));
+
+        mockMvc.perform(post("/api/admin/whatsapp/groups/resolve-invite")
+                        .with(jwt().jwt(j -> j.claim("email", "narrador@rpg.com")))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"invite\":\"https://chat.whatsapp.com/OfflineBotCode1234\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("WHATSAPP_NOT_READY"));
+
+        // 15. Criação de campanha com convite que falha na resolução retorna 409 e NÃO persiste a URL
+        mockMvc.perform(post("/api/admin/campaigns")
+                        .with(jwt().jwt(j -> j.claim("email", "narrador@rpg.com")))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "name": "Campanha Que Nao Deve Salvar Link",
+                                  "whatsappTarget": "https://chat.whatsapp.com/OfflineBotCode1234"
+                                }
+                                """))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("WHATSAPP_NOT_READY"));
+
+        mockMvc.perform(get("/api/admin/campaigns")
+                        .with(jwt().jwt(j -> j.claim("email", "narrador@rpg.com"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2));
     }
 
     private static byte[] generateSamplePngBytes() throws Exception {

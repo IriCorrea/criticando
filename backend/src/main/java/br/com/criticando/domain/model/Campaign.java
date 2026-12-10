@@ -19,6 +19,10 @@ public record Campaign(
     private static final int MAX_NAME_LENGTH = 120;
     private static final int MIN_TARGET_LENGTH = 3;
     private static final int MAX_TARGET_LENGTH = 120;
+    private static final java.util.regex.Pattern PURE_INVITE_CODE_PATTERN =
+            java.util.regex.Pattern.compile("^[A-Za-z0-9_-]{10,64}$");
+    private static final java.util.regex.Pattern CONTAINS_LETTER_PATTERN =
+            java.util.regex.Pattern.compile(".*[A-Za-z].*");
 
     public Campaign {
         id = requireNonBlank(id, "O identificador da campanha é obrigatório.");
@@ -49,6 +53,7 @@ public record Campaign(
     }
 
     public static Campaign create(String narratorEmail, String name, String whatsappTarget, Instant createdAt) {
+        assertPersistableWhatsappTarget(whatsappTarget);
         return new Campaign(
                 UUID.randomUUID().toString(),
                 narratorEmail,
@@ -57,6 +62,30 @@ public record Campaign(
                 whatsappTarget,
                 createdAt
         );
+    }
+
+    private static void assertPersistableWhatsappTarget(String rawTarget) {
+        if (rawTarget == null || rawTarget.isBlank()) {
+            return;
+        }
+        String trimmed = rawTarget.trim();
+        String lower = trimmed.toLowerCase(Locale.ROOT);
+        if (lower.startsWith("http://")
+                || lower.startsWith("https://")
+                || lower.contains("chat.whatsapp.com")
+                || lower.contains("://")
+                || trimmed.contains("/")) {
+            throw new DomainException(
+                    "Não é permitido salvar o link de convite cru na campanha. Resolva o convite para um JID de grupo (@g.us) válido antes de salvar."
+            );
+        }
+        if (!trimmed.contains("@")
+                && PURE_INVITE_CODE_PATTERN.matcher(trimmed).matches()
+                && CONTAINS_LETTER_PATTERN.matcher(trimmed).matches()) {
+            throw new DomainException(
+                    "Não é permitido salvar o código de convite sem resolução na campanha. Resolva o convite para um JID de grupo (@g.us) válido antes de salvar."
+            );
+        }
     }
 
     public static Campaign restore(

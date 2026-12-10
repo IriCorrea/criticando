@@ -1,9 +1,13 @@
 package br.com.criticando.infrastructure.adapter.in.web;
 
+import br.com.criticando.application.port.in.ResolveWhatsappGroupInviteUseCase;
 import br.com.criticando.application.port.in.WhatsappLifecycleUseCase;
 import br.com.criticando.application.port.in.WhatsappLifecycleUseCase.WhatsappGatewaySnapshot;
 import br.com.criticando.domain.model.GatewayQrState;
+import br.com.criticando.domain.model.WhatsappGroupInviteResolution;
 import br.com.criticando.infrastructure.adapter.in.web.api.WhatsappLifecycleApi;
+import br.com.criticando.infrastructure.adapter.in.web.dto.ResolveWhatsappGroupInviteRequest;
+import br.com.criticando.infrastructure.adapter.in.web.dto.ResolveWhatsappGroupInviteResponse;
 import br.com.criticando.infrastructure.adapter.in.web.dto.WhatsappQrResponse;
 import br.com.criticando.infrastructure.adapter.in.web.dto.WhatsappStatusResponse;
 import br.com.criticando.infrastructure.adapter.in.web.mapper.OpenApiWebMapper;
@@ -17,13 +21,16 @@ import java.util.Objects;
 public class WhatsappLifecycleController implements WhatsappLifecycleApi {
 
     private final WhatsappLifecycleUseCase whatsappLifecycleUseCase;
+    private final ResolveWhatsappGroupInviteUseCase resolveWhatsappGroupInviteUseCase;
     private final OpenApiWebMapper mapper;
 
     public WhatsappLifecycleController(
             WhatsappLifecycleUseCase whatsappLifecycleUseCase,
+            ResolveWhatsappGroupInviteUseCase resolveWhatsappGroupInviteUseCase,
             OpenApiWebMapper mapper
     ) {
         this.whatsappLifecycleUseCase = Objects.requireNonNull(whatsappLifecycleUseCase, "whatsappLifecycleUseCase é obrigatório.");
+        this.resolveWhatsappGroupInviteUseCase = Objects.requireNonNull(resolveWhatsappGroupInviteUseCase, "resolveWhatsappGroupInviteUseCase é obrigatório.");
         this.mapper = Objects.requireNonNull(mapper, "mapper é obrigatório.");
     }
 
@@ -49,5 +56,17 @@ public class WhatsappLifecycleController implements WhatsappLifecycleApi {
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
                 .body(mapper.toWhatsappQrResponse(qrState));
+    }
+
+    @Override
+    public ResponseEntity<ResolveWhatsappGroupInviteResponse> resolveWhatsappGroupInvite(
+            ResolveWhatsappGroupInviteRequest resolveWhatsappGroupInviteRequest
+    ) {
+        WhatsappGroupInviteResolution resolution = resolveWhatsappGroupInviteUseCase.resolveGroupInvite(
+                resolveWhatsappGroupInviteRequest.getInvite()
+        );
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
+                .body(mapper.toResolveWhatsappGroupInviteResponse(resolution));
     }
 }

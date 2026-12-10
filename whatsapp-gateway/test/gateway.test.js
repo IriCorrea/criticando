@@ -11,6 +11,8 @@ import { normalizeWhatsappJid } from '../src/jid.js';
 import { forwardIncomingCommands } from '../src/webhookForwarder.js';
 import { createGatewayApp } from '../src/app.js';
 import { createBlobSessionStore } from '../src/sessionStore.js';
+import { GroupInviteError, parseGroupInviteInput } from '../src/invite.js';
+import { resolveGroupInviteWithSocket } from '../src/baileysClient.js';
 
 function createInMemoryContainerClient(initialBlobs = {}) {
   const blobs = new Map(
@@ -419,6 +421,262 @@ test('GET /health responde 200 com { status, connected, qrAvailable, qrUpdatedAt
     });
     assert.equal(notFoundRes.status, 404);
     assert.equal((await notFoundRes.json()).error, 'ROUTE_NOT_FOUND');
+  } finally {
+    server.close();
+  }
+});
+
+test('parseGroupInviteInput aceita URLs chat.whatsapp.com, códigos puros e JIDs diretos e rejeita entradas inválidas', () => {
+  assert.deepEqual(parseGroupInviteInput('https://chat.whatsapp.com/AbCdEf1234567890_xyz'), {
+    type: 'invite',
+    groupJid: null,
+    inviteCode: 'AbCdEf1234567890_xyz'
+  });
+
+  assert.deepEqual(
+    parseGroupInviteInput('  https://chat.whatsapp.com/AbCdEf1234567890-xyz/?mode=r_t&foo=bar  '),
+    {
+      type: 'invite',
+      groupJid: null,
+      inviteCode: 'AbCdEf1234567890-xyz'
+    }
+  );
+
+  assert.deepEqual(parseGroupInviteInput('chat.whatsapp.com/invite/ZzYyXx9876543210'), {
+    type: 'invite',
+    groupJid: null,
+    inviteCode: 'ZzYyXx9876543210'
+  });
+
+  assert.deepEqual(parseGroupInviteInput('JkLmNoPqRs1234567890'), {
+    type: 'invite',
+    groupJid: null,
+    inviteCode: 'JkLmNoPqRs1234567890'
+  });
+
+  assert.deepEqual(parseGroupInviteInput('120363044918273645@G.US'), {
+    type: 'jid',
+    groupJid: '120363044918273645@g.us',
+    inviteCode: null
+  });
+
+  assert.deepEqual(parseGroupInviteInput('5511988887777@s.whatsapp.net'), {
+    type: 'jid',
+    groupJid: '5511988887777@s.whatsapp.net',
+    inviteCode: null
+  });
+
+  assert.throws(
+    () => parseGroupInviteInput('https://example.com/AbCdEf1234567890'),
+    (err) => err instanceof GroupInviteError && err.code === 'INVALID_GROUP_INVITE' && err.statusCode === 400
+  );
+  assert.throws(
+    () => parseGroupInviteInput('curto'),
+    (err) => err instanceof GroupInviteError && err.code === 'INVALID_GROUP_INVITE' && err.statusCode === 400
+  );
+  assert.throws(
+    () => parseGroupInviteInput('   '),
+    (err) => err instanceof GroupInviteError && err.code === 'INVALID_GROUP_INVITE' && err.statusCode === 400
+  );
+});
+
+test('resolveGroupInviteWithSocket exige READY, entra automaticamente quando não é membro e trata já-membro/aprovação/expirado', async () => {
+  // 1. Não conectado -> WHATSAPP_NOT_READY (409)
+  await assert.rejects(
+    () =>
+      resolveGroupInviteWithSocket({
+        socket: null,
+        connected: false,
+        latestQr: '2@qr',
+        input: 'https://chat.whatsapp.com/AbCdEf1234567890'
+      }),
+    (err) => err instanceof GroupInviteError && err.code === 'WHATSAPP_NOT_READY' && err.statusCode === 409
+  );
+
+  // 2. JID direto sem chamar Baileys
+  let calledGetInfo = false;
+  const directResult = await resolveGroupInviteWithSocket({
+    socket: {
+      groupGetInviteInfo: async () => {
+        calledGetInfo = true;
+      }
+    },
+    connected: true,
+    input: '120363044918273645@g.us'
+  });
+  assert.equal(calledGetInfo, false);
+  assert.deepEqual(directResult, {
+    groupJid: '120363044918273645@g.us',
+    subject: null,
+    inviteCode: null,
+    alreadyMember: true
+  });
+
+  // 3. Convite válido onde o bot ainda não é membro -> aceita convite
+  const acceptedCodes = [];
+  const joinedResult = await resolveGroupInviteWithSocket({
+    socket: {
+      user: { id: '5511999990000:12@s.whatsapp.net' },
+      groupGetInviteInfo: async (code) => ({
+        id: '120363555444333@g.us',
+        subject: 'Mesa de Baróvia',
+        participants: [{ id: '5511888887777@s.whatsapp.net' }]
+      }),
+      groupAcceptInvite: async (code) => {
+        acceptedCodes.push(code);
+        return '120363555444333@g.us';
+      }
+    },
+    connected: true,
+    input: 'https://chat.whatsapp.com/AbCdEf1234567890?mode=r_t'
+  });
+  assert.deepEqual(acceptedCodes, ['AbCdEf1234567890']);
+  assert.deepEqual(joinedResult, {
+    groupJid: '120363555444333@g.us',
+    subject: 'Mesa de Baróvia',
+    inviteCode: 'AbCdEf1234567890',
+    alreadyMember: false
+  });
+
+  // 4. Bot já é membro -> não chama groupAcceptInvite
+  let acceptCalledForMember = false;
+  const memberResult = await resolveGroupInviteWithSocket({
+    socket: {
+      user: { id: '5511999990000:4@s.whatsapp.net' },
+      groupGetInviteInfo: async () => ({
+        id: '120363555444333@g.us',
+        subject: 'Mesa de Baróvia',
+        participants: [{ id: '5511999990000@s.whatsapp.net' }]
+      }),
+      groupAcceptInvite: async () => {
+        acceptCalledForMember = true;
+      }
+    },
+    connected: true,
+    input: 'AbCdEf1234567890'
+  });
+  assert.equal(acceptCalledForMember, false);
+  assert.equal(memberResult.alreadyMember, true);
+  assert.equal(memberResult.groupJid, '120363555444333@g.us');
+
+  // 5. Grupo com aprovação de admin -> GROUP_APPROVAL_REQUIRED (409)
+  await assert.rejects(
+    () =>
+      resolveGroupInviteWithSocket({
+        socket: {
+          user: { id: '5511999990000:4@s.whatsapp.net' },
+          groupGetInviteInfo: async () => ({
+            id: '120363777888999@g.us',
+            subject: 'Mesa Fechada',
+            joinApprovalMode: true,
+            participants: []
+          }),
+          groupAcceptInvite: async () => null
+        },
+        connected: true,
+        input: 'https://chat.whatsapp.com/ClosedGroupCode1234'
+      }),
+    (err) => err instanceof GroupInviteError && err.code === 'GROUP_APPROVAL_REQUIRED' && err.statusCode === 409
+  );
+
+  // 6. Convite revogado/expirado (410) -> INVALID_GROUP_INVITE (400)
+  await assert.rejects(
+    () =>
+      resolveGroupInviteWithSocket({
+        socket: {
+          groupGetInviteInfo: async () => {
+            const err = new Error('gone');
+            err.data = 410;
+            throw err;
+          }
+        },
+        connected: true,
+        input: 'https://chat.whatsapp.com/ExpiredInviteCode123'
+      }),
+    (err) => err instanceof GroupInviteError && err.code === 'INVALID_GROUP_INVITE' && err.statusCode === 400
+  );
+});
+
+test('POST /api/groups/resolve-invite exige autenticação, valida entrada e propaga sucesso e erros tipados', async () => {
+  const app = createGatewayApp({
+    gateway: {
+      isConnected: () => true,
+      getLatestQr: () => null,
+      getQrUpdatedAt: () => null,
+      getStatus: () => 'READY',
+      sendSticker: async () => {},
+      sendText: async () => {},
+      resolveGroupInvite: async (input) => {
+        if (input === 'not-ready') {
+          throw new GroupInviteError('WHATSAPP_NOT_READY', 'Bot desconectado.', 409);
+        }
+        if (input === 'invalid') {
+          throw new GroupInviteError('INVALID_GROUP_INVITE', 'Convite inválido.', 400);
+        }
+        return {
+          groupJid: '120363044918273645@g.us',
+          subject: 'Campanha do Dragão',
+          inviteCode: 'AbCdEf1234567890',
+          alreadyMember: false
+        };
+      }
+    },
+    whatsappApiKey: 'resolve-secret-key'
+  });
+
+  const server = app.listen(0);
+  try {
+    const { port } = server.address();
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    // Sem credencial -> 401
+    const unauth = await fetch(`${baseUrl}/api/groups/resolve-invite`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ invite: 'https://chat.whatsapp.com/AbCdEf1234567890' })
+    });
+    assert.equal(unauth.status, 401);
+
+    // Payload vazio -> 400
+    const missing = await fetch(`${baseUrl}/api/groups/resolve-invite`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Api-Key': 'resolve-secret-key'
+      },
+      body: JSON.stringify({})
+    });
+    assert.equal(missing.status, 400);
+    assert.equal((await missing.json()).error, 'INVALID_GROUP_INVITE');
+
+    // Sucesso -> 200
+    const ok = await fetch(`${baseUrl}/api/groups/resolve-invite`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Api-Key': 'resolve-secret-key'
+      },
+      body: JSON.stringify({ invite: 'https://chat.whatsapp.com/AbCdEf1234567890' })
+    });
+    assert.equal(ok.status, 200);
+    assert.deepEqual(await ok.json(), {
+      groupJid: '120363044918273645@g.us',
+      subject: 'Campanha do Dragão',
+      inviteCode: 'AbCdEf1234567890',
+      alreadyMember: false
+    });
+
+    // Bot não conectado -> 409
+    const notReady = await fetch(`${baseUrl}/api/groups/resolve-invite`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-gateway-token': 'resolve-secret-key'
+      },
+      body: JSON.stringify({ invite: 'not-ready' })
+    });
+    assert.equal(notReady.status, 409);
+    assert.equal((await notReady.json()).error, 'WHATSAPP_NOT_READY');
   } finally {
     server.close();
   }
