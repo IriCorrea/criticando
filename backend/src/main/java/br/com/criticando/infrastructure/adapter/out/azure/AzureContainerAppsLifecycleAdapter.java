@@ -26,6 +26,8 @@ import java.util.Objects;
 public class AzureContainerAppsLifecycleAdapter implements GatewayLifecyclePort {
 
     private static final Logger log = LoggerFactory.getLogger(AzureContainerAppsLifecycleAdapter.class);
+    private static final String GATEWAY_TOKEN_HEADER = "x-gateway-token";
+    private static final int MAX_LOG_BODY_LENGTH = 300;
 
     private final RestClient armRestClient;
     private final RestClient gatewayRestClient;
@@ -33,6 +35,7 @@ public class AzureContainerAppsLifecycleAdapter implements GatewayLifecyclePort 
     private final ObjectMapper objectMapper;
     private final URI containerAppArmUri;
     private final String managementScope;
+    private final String configuredGatewayUrl;
     private final String whatsappApiKey;
 
     public AzureContainerAppsLifecycleAdapter(
@@ -57,8 +60,11 @@ public class AzureContainerAppsLifecycleAdapter implements GatewayLifecyclePort 
         this.whatsappApiKey = properties.whatsapp() != null && properties.whatsapp().apiKey() != null
                 ? properties.whatsapp().apiKey().trim()
                 : "";
+        if (this.whatsappApiKey.isEmpty()) {
+            log.warn("WHATSAPP_API_KEY está vazio no AzureContainerAppsLifecycleAdapter; chamadas ao /health e /qr do gateway podem falhar com HTTP 401.");
+        }
 
-        String gatewayUrl = trimTrailingSlash(
+        this.configuredGatewayUrl = normalizeGatewayUrl(
                 requireNonBlank(
                         properties.whatsapp() != null ? properties.whatsapp().gatewayUrl() : null,
                         "WHATSAPP_GATEWAY_URL"
@@ -66,7 +72,7 @@ public class AzureContainerAppsLifecycleAdapter implements GatewayLifecyclePort 
         );
 
         this.armRestClient = armRestClientBuilder.build();
-        this.gatewayRestClient = gatewayRestClientBuilder.baseUrl(gatewayUrl).build();
+        this.gatewayRestClient = gatewayRestClientBuilder.baseUrl(this.configuredGatewayUrl).build();
     }
 
     @Override
@@ -76,17 +82,22 @@ public class AzureContainerAppsLifecycleAdapter implements GatewayLifecyclePort 
         if (currentMinReplicas < 1) {
             patchMinReplicas(currentApp, 1);
         }
-        return probeGatewayStatus();
+        return probeGatewayHealth(currentApp).status();
     }
 
     @Override
     public GatewayStatus getGatewayStatus() {
+        return getGatewayHealth().status();
+    }
+
+    @Override
+    public GatewayHealthSnapshot getGatewayHealth() {
         JsonNode currentApp = fetchContainerAppResource();
         int minReplicas = extractMinReplicas(currentApp);
         if (minReplicas <= 0) {
-            return GatewayStatus.SLEEPING;
+            return new GatewayHealthSnapshot(GatewayStatus.SLEEPING, null);
         }
-        return probeGatewayStatus();
+        return probeGatewayHealth(currentApp);
     }
 
     @Override
@@ -105,59 +116,33 @@ public class AzureContainerAppsLifecycleAdapter implements GatewayLifecyclePort 
             );
         }
 
-        try {
-            return gatewayRestClient.get()
-                    .uri("/qr")
-                    .header(EvolutionWhatsappAdapter.API_KEY_HEADER, whatsappApiKey)
-                    .accept(MediaType.APPLICATION_JSON)
-                    .exchange((request, response) -> {
-                        int statusCode = response.getStatusCode().value();
-                        String rawBody = new String(response.getBody().readAllBytes(), StandardCharsets.UTF_8);
-
-                        if (statusCode == 204 || rawBody.isBlank()) {
-                            return new GatewayQrState(
-                                    GatewayStatus.STARTING,
-                                    false,
-                                    false,
-                                    null,
-                                    null,
-                                    null,
-                                    "QR Code ainda não disponível. Aguarde a inicialização do gateway."
-                            );
-                        }
-
-                        JsonNode payload = objectMapper.readTree(rawBody);
-                        boolean connected = payload.path("connected").asBoolean(statusCode == 409);
-                        String qr = nullableText(payload.path("qr"));
-                        String qrDataUrl = nullableText(payload.path("qrDataUrl"));
-                        boolean qrAvailable = payload.path("qrAvailable").asBoolean(qr != null || qrDataUrl != null);
-                        String rawStatus = payload.path("status").asText("");
-                        GatewayStatus mappedStatus = resolveGatewayStatus(rawStatus, connected, qrAvailable);
-                        Instant updatedAt = parseOptionalInstant(nullableText(payload.path("updatedAt")));
-                        String message = nullableText(payload.path("message"));
-
-                        return new GatewayQrState(
-                                mappedStatus,
-                                connected,
-                                qrAvailable && !connected,
-                                connected ? null : qr,
-                                connected ? null : qrDataUrl,
-                                connected ? null : updatedAt,
-                                message
-                        );
-                    });
-        } catch (Exception ex) {
-            log.debug("Gateway do WhatsApp ainda não respondeu ao endpoint /qr: {}", ex.getMessage());
-            return new GatewayQrState(
-                    GatewayStatus.STARTING,
-                    false,
-                    false,
-                    null,
-                    null,
-                    null,
-                    "Gateway do WhatsApp ainda está iniciando. Tente novamente em alguns segundos."
-            );
+        QrProbeResult primary = executeQrProbe(configuredGatewayUrl, false);
+        if (primary.succeeded()) {
+            return primary.state();
         }
+
+        String armFallbackBaseUrl = extractLiveIngressBaseUrl(currentApp);
+        if (armFallbackBaseUrl != null && !armFallbackBaseUrl.equalsIgnoreCase(configuredGatewayUrl)) {
+            log.warn(
+                    "Tentando fallback de /qr no gateway usando o FQDN ativo do Azure ARM ({}/qr) porque WHATSAPP_GATEWAY_URL ({}) falhou.",
+                    armFallbackBaseUrl,
+                    configuredGatewayUrl
+            );
+            QrProbeResult fallback = executeQrProbe(armFallbackBaseUrl, true);
+            if (fallback.succeeded()) {
+                return fallback.state();
+            }
+        }
+
+        return new GatewayQrState(
+                GatewayStatus.STARTING,
+                false,
+                false,
+                null,
+                null,
+                null,
+                "Gateway do WhatsApp ainda está iniciando. Tente novamente em alguns segundos."
+        );
     }
 
     @Override
@@ -224,40 +209,268 @@ public class AzureContainerAppsLifecycleAdapter implements GatewayLifecyclePort 
         }
     }
 
-    private GatewayStatus probeGatewayStatus() {
-        try {
-            String body = gatewayRestClient.get()
-                    .uri("/health")
-                    .header(EvolutionWhatsappAdapter.API_KEY_HEADER, whatsappApiKey)
-                    .accept(MediaType.APPLICATION_JSON)
-                    .retrieve()
-                    .body(String.class);
-            if (body == null || body.isBlank()) {
-                return GatewayStatus.STARTING;
+    private GatewayHealthSnapshot probeGatewayHealth(JsonNode currentApp) {
+        HealthProbeResult primary = executeHealthProbe(configuredGatewayUrl, false);
+        if (primary.succeeded()) {
+            return primary.snapshot();
+        }
+
+        String armFallbackBaseUrl = extractLiveIngressBaseUrl(currentApp);
+        if (armFallbackBaseUrl != null && !armFallbackBaseUrl.equalsIgnoreCase(configuredGatewayUrl)) {
+            log.warn(
+                    "Tentando fallback de /health no gateway usando o FQDN ativo do Azure ARM ({}/health) porque WHATSAPP_GATEWAY_URL ({}) falhou.",
+                    armFallbackBaseUrl,
+                    configuredGatewayUrl
+            );
+            HealthProbeResult fallback = executeHealthProbe(armFallbackBaseUrl, true);
+            if (fallback.succeeded()) {
+                return fallback.snapshot();
             }
-            JsonNode health = objectMapper.readTree(body);
-            String status = health.path("status").asText("");
-            boolean connected = health.path("connected").asBoolean(false);
-            boolean qrAvailable = health.path("qrAvailable").asBoolean(false);
-            return resolveGatewayStatus(status, connected, qrAvailable);
+        }
+
+        return new GatewayHealthSnapshot(GatewayStatus.STARTING, null);
+    }
+
+    private HealthProbeResult executeHealthProbe(String baseUrl, boolean useAbsoluteUri) {
+        String targetUrl = baseUrl + "/health";
+        try {
+            RestClient.RequestHeadersSpec<?> requestSpec = buildGatewayGetRequest(baseUrl, "/health", useAbsoluteUri);
+            return requestSpec.exchange((request, response) -> {
+                int statusCode = response.getStatusCode().value();
+                String rawBody = new String(response.getBody().readAllBytes(), StandardCharsets.UTF_8);
+
+                if (statusCode == 401 || statusCode == 403) {
+                    log.warn(
+                            "Falha de autenticação (HTTP {}) ao consultar {}. Verifique se WHATSAPP_API_KEY coincide entre a API e o whatsapp-gateway.",
+                            statusCode,
+                            targetUrl
+                    );
+                    return HealthProbeResult.failure();
+                }
+
+                if (statusCode >= 300 && statusCode < 400) {
+                    String location = response.getHeaders().getFirst(HttpHeaders.LOCATION);
+                    log.warn(
+                            "Redirecionamento inesperado (HTTP {}, Location={}) ao consultar {}. Verifique o esquema (http/https) de WHATSAPP_GATEWAY_URL.",
+                            statusCode,
+                            location,
+                            targetUrl
+                    );
+                    return HealthProbeResult.failure();
+                }
+
+                if (statusCode < 200 || statusCode >= 300) {
+                    log.warn(
+                            "Gateway do WhatsApp respondeu HTTP {} ao consultar {} (body={}).",
+                            statusCode,
+                            targetUrl,
+                            truncateForLog(rawBody)
+                    );
+                    return HealthProbeResult.failure();
+                }
+
+                if (rawBody.isBlank()) {
+                    log.warn("Gateway do WhatsApp retornou corpo vazio (HTTP {}) ao consultar {}.", statusCode, targetUrl);
+                    return HealthProbeResult.failure();
+                }
+
+                try {
+                    GatewayHealthSnapshot snapshot = parseHealthPayload(rawBody);
+                    return HealthProbeResult.success(snapshot);
+                } catch (Exception parseEx) {
+                    log.warn(
+                            "Falha ao interpretar JSON de {} (HTTP {}, body={}): {}",
+                            targetUrl,
+                            statusCode,
+                            truncateForLog(rawBody),
+                            describeException(parseEx)
+                    );
+                    return HealthProbeResult.failure();
+                }
+            });
         } catch (Exception ex) {
-            log.debug("Gateway do WhatsApp ainda não respondeu ao healthcheck: {}", ex.getMessage());
-            return GatewayStatus.STARTING;
+            log.warn(
+                    "Falha de comunicação ao consultar {} no gateway do WhatsApp: {}",
+                    targetUrl,
+                    describeException(ex)
+            );
+            return HealthProbeResult.failure();
         }
     }
 
+    private QrProbeResult executeQrProbe(String baseUrl, boolean useAbsoluteUri) {
+        String targetUrl = baseUrl + "/qr";
+        try {
+            RestClient.RequestHeadersSpec<?> requestSpec = buildGatewayGetRequest(baseUrl, "/qr", useAbsoluteUri);
+            return requestSpec.exchange((request, response) -> {
+                int statusCode = response.getStatusCode().value();
+                String rawBody = new String(response.getBody().readAllBytes(), StandardCharsets.UTF_8);
+
+                if (statusCode == 401 || statusCode == 403) {
+                    log.warn(
+                            "Falha de autenticação (HTTP {}) ao consultar {}. Verifique se WHATSAPP_API_KEY coincide entre a API e o whatsapp-gateway.",
+                            statusCode,
+                            targetUrl
+                    );
+                    return QrProbeResult.failure();
+                }
+
+                if (statusCode >= 300 && statusCode < 400) {
+                    String location = response.getHeaders().getFirst(HttpHeaders.LOCATION);
+                    log.warn(
+                            "Redirecionamento inesperado (HTTP {}, Location={}) ao consultar {}.",
+                            statusCode,
+                            location,
+                            targetUrl
+                    );
+                    return QrProbeResult.failure();
+                }
+
+                if (statusCode == 204 || (statusCode == 202 && rawBody.isBlank())) {
+                    return QrProbeResult.success(new GatewayQrState(
+                            GatewayStatus.STARTING,
+                            false,
+                            false,
+                            null,
+                            null,
+                            null,
+                            "QR Code ainda não disponível. Aguarde a inicialização do gateway."
+                    ));
+                }
+
+                if (statusCode != 200 && statusCode != 202 && statusCode != 409) {
+                    log.warn(
+                            "Gateway do WhatsApp respondeu HTTP {} ao consultar {} (body={}).",
+                            statusCode,
+                            targetUrl,
+                            truncateForLog(rawBody)
+                    );
+                    return QrProbeResult.failure();
+                }
+
+                if (rawBody.isBlank()) {
+                    log.warn("Gateway do WhatsApp retornou corpo vazio (HTTP {}) ao consultar {}.", statusCode, targetUrl);
+                    return QrProbeResult.failure();
+                }
+
+                try {
+                    JsonNode payload = objectMapper.readTree(rawBody);
+                    boolean connected = payload.path("connected").asBoolean(statusCode == 409);
+                    String qr = nullableText(payload.path("qr"));
+                    String qrDataUrl = nullableText(payload.path("qrDataUrl"));
+                    Instant updatedAt = parseOptionalInstant(
+                            firstNonBlank(nullableText(payload.path("updatedAt")), nullableText(payload.path("qrUpdatedAt")))
+                    );
+                    boolean qrAvailable = payload.path("qrAvailable").asBoolean(qr != null || qrDataUrl != null);
+                    String rawStatus = firstNonBlank(nullableText(payload.path("status")), nullableText(payload.path("state")));
+                    GatewayStatus mappedStatus = resolveGatewayStatus(rawStatus, connected, qrAvailable);
+                    String message = nullableText(payload.path("message"));
+
+                    return QrProbeResult.success(new GatewayQrState(
+                            mappedStatus,
+                            connected,
+                            qrAvailable && !connected,
+                            connected ? null : qr,
+                            connected ? null : qrDataUrl,
+                            connected ? null : updatedAt,
+                            message
+                    ));
+                } catch (Exception parseEx) {
+                    log.warn(
+                            "Falha ao interpretar JSON de {} (HTTP {}, body={}): {}",
+                            targetUrl,
+                            statusCode,
+                            truncateForLog(rawBody),
+                            describeException(parseEx)
+                    );
+                    return QrProbeResult.failure();
+                }
+            });
+        } catch (Exception ex) {
+            log.warn(
+                    "Falha de comunicação ao consultar {} no gateway do WhatsApp: {}",
+                    targetUrl,
+                    describeException(ex)
+            );
+            return QrProbeResult.failure();
+        }
+    }
+
+    private RestClient.RequestHeadersSpec<?> buildGatewayGetRequest(String baseUrl, String path, boolean useAbsoluteUri) {
+        RestClient.RequestHeadersUriSpec<?> getSpec = gatewayRestClient.get();
+        RestClient.RequestHeadersSpec<?> spec = useAbsoluteUri
+                ? getSpec.uri(URI.create(baseUrl + path))
+                : getSpec.uri(path);
+        spec = spec.accept(MediaType.APPLICATION_JSON);
+        if (!whatsappApiKey.isEmpty()) {
+            spec = spec
+                    .header(EvolutionWhatsappAdapter.API_KEY_HEADER, whatsappApiKey)
+                    .header(GATEWAY_TOKEN_HEADER, whatsappApiKey);
+        }
+        return spec;
+    }
+
+    private GatewayHealthSnapshot parseHealthPayload(String rawBody) throws Exception {
+        JsonNode health = objectMapper.readTree(rawBody);
+        String rawStatus = firstNonBlank(nullableText(health.path("status")), nullableText(health.path("state")));
+        boolean connected = health.path("connected").asBoolean(false);
+        Instant qrUpdatedAt = parseOptionalInstant(
+                firstNonBlank(nullableText(health.path("qrUpdatedAt")), nullableText(health.path("updatedAt")))
+        );
+        boolean qrAvailable = health.path("qrAvailable").asBoolean(false)
+                || nullableText(health.path("qr")) != null
+                || qrUpdatedAt != null;
+        GatewayStatus mappedStatus = resolveGatewayStatus(rawStatus, connected, qrAvailable);
+        return new GatewayHealthSnapshot(mappedStatus, connected ? null : qrUpdatedAt);
+    }
+
     private static GatewayStatus resolveGatewayStatus(String rawStatus, boolean connected, boolean qrAvailable) {
+        String normalizedStatus = rawStatus == null ? "" : rawStatus.trim();
         if (connected
-                || "READY".equalsIgnoreCase(rawStatus)
-                || "CONNECTED".equalsIgnoreCase(rawStatus)) {
+                || "READY".equalsIgnoreCase(normalizedStatus)
+                || "CONNECTED".equalsIgnoreCase(normalizedStatus)
+                || "OPEN".equalsIgnoreCase(normalizedStatus)) {
             return GatewayStatus.READY;
         }
         if (qrAvailable
-                || "QR_PENDING".equalsIgnoreCase(rawStatus)
-                || "WAITING_QR".equalsIgnoreCase(rawStatus)) {
+                || "QR_PENDING".equalsIgnoreCase(normalizedStatus)
+                || "WAITING_QR".equalsIgnoreCase(normalizedStatus)
+                || "PAIRING".equalsIgnoreCase(normalizedStatus)) {
             return GatewayStatus.QR_PENDING;
         }
         return GatewayStatus.STARTING;
+    }
+
+    private static String extractLiveIngressBaseUrl(JsonNode containerAppNode) {
+        String fqdn = nullableText(
+                containerAppNode
+                        .path("properties")
+                        .path("configuration")
+                        .path("ingress")
+                        .path("fqdn")
+        );
+        if (fqdn == null) {
+            return null;
+        }
+        return normalizeGatewayUrl(fqdn);
+    }
+
+    private static String normalizeGatewayUrl(String rawUrl) {
+        String trimmed = rawUrl.trim();
+        while (trimmed.matches("(?i)^https?://https?://.*")) {
+            trimmed = trimmed.replaceFirst("(?i)^https?://", "");
+        }
+        if (!trimmed.matches("(?i)^https?://.*")) {
+            trimmed = "https://" + trimmed;
+        }
+        return trimTrailingSlash(trimmed);
+    }
+
+    private static String firstNonBlank(String primary, String fallback) {
+        if (primary != null && !primary.isBlank()) {
+            return primary;
+        }
+        return fallback;
     }
 
     private static String nullableText(JsonNode node) {
@@ -265,7 +478,7 @@ public class AzureContainerAppsLifecycleAdapter implements GatewayLifecyclePort 
             return null;
         }
         String text = node.asText();
-        return text == null || text.isBlank() ? null : text;
+        return text == null || text.isBlank() ? null : text.trim();
     }
 
     private static Instant parseOptionalInstant(String value) {
@@ -277,6 +490,29 @@ public class AzureContainerAppsLifecycleAdapter implements GatewayLifecyclePort 
         } catch (Exception ignored) {
             return null;
         }
+    }
+
+    private static String describeException(Throwable ex) {
+        Throwable root = ex;
+        while (root.getCause() != null && root.getCause() != root) {
+            root = root.getCause();
+        }
+        if (root == ex) {
+            return ex.getClass().getSimpleName() + ": " + ex.getMessage();
+        }
+        return ex.getClass().getSimpleName() + ": " + ex.getMessage()
+                + " (causa raiz: " + root.getClass().getSimpleName() + ": " + root.getMessage() + ")";
+    }
+
+    private static String truncateForLog(String rawBody) {
+        if (rawBody == null || rawBody.isBlank()) {
+            return "<vazio>";
+        }
+        String compact = rawBody.replaceAll("\\s+", " ").trim();
+        if (compact.length() <= MAX_LOG_BODY_LENGTH) {
+            return compact;
+        }
+        return compact.substring(0, MAX_LOG_BODY_LENGTH) + "...";
     }
 
     private String acquireBearerToken() {
@@ -322,5 +558,25 @@ public class AzureContainerAppsLifecycleAdapter implements GatewayLifecyclePort 
             result = result.substring(0, result.length() - 1);
         }
         return result;
+    }
+
+    private record HealthProbeResult(boolean succeeded, GatewayHealthSnapshot snapshot) {
+        static HealthProbeResult success(GatewayHealthSnapshot snapshot) {
+            return new HealthProbeResult(true, snapshot);
+        }
+
+        static HealthProbeResult failure() {
+            return new HealthProbeResult(false, null);
+        }
+    }
+
+    private record QrProbeResult(boolean succeeded, GatewayQrState state) {
+        static QrProbeResult success(GatewayQrState state) {
+            return new QrProbeResult(true, state);
+        }
+
+        static QrProbeResult failure() {
+            return new QrProbeResult(false, null);
+        }
     }
 }

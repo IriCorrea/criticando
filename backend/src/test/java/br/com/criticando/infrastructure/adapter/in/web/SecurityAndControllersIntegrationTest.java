@@ -157,11 +157,13 @@ class SecurityAndControllersIntegrationTest {
         mockMvc.perform(get("/api/admin/whatsapp/status")
                         .with(jwt().jwt(j -> j.claim("email", "narrador@rpg.com"))))
                 .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header().string("Cache-Control", "no-store"))
                 .andExpect(jsonPath("$.status").value("READY"));
 
         mockMvc.perform(get("/api/admin/whatsapp/qr")
                         .with(jwt().jwt(j -> j.claim("email", "narrador@rpg.com"))))
                 .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header().string("Cache-Control", "no-store"))
                 .andExpect(jsonPath("$.status").value("READY"))
                 .andExpect(jsonPath("$.connected").value(true))
                 .andExpect(jsonPath("$.qrAvailable").value(false));

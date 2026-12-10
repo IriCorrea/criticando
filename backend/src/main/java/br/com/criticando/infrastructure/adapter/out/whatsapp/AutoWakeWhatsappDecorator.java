@@ -2,6 +2,7 @@ package br.com.criticando.infrastructure.adapter.out.whatsapp;
 
 import br.com.criticando.application.port.in.WhatsappLifecycleUseCase;
 import br.com.criticando.application.port.out.WhatsappGatewayPort;
+import br.com.criticando.domain.exception.DomainException;
 import br.com.criticando.domain.model.GatewayStatus;
 
 import java.time.Duration;
@@ -50,7 +51,13 @@ public class AutoWakeWhatsappDecorator implements WhatsappGatewayPort {
             whatsappLifecycleUseCase.recordActivity();
         }
 
-        if (current == GatewayStatus.READY || current == GatewayStatus.QR_PENDING || wakeReadyTimeout.isZero()) {
+        if (current == GatewayStatus.QR_PENDING) {
+            throw new DomainException(
+                    "Gateway do WhatsApp aguardando pareamento via QR Code (QR_PENDING). Escaneie o QR Code no painel administrativo antes de enviar mensagens."
+            );
+        }
+
+        if (current == GatewayStatus.READY || wakeReadyTimeout.isZero()) {
             return;
         }
 
@@ -65,8 +72,13 @@ public class AutoWakeWhatsappDecorator implements WhatsappGatewayPort {
                 return;
             }
             GatewayStatus polled = whatsappLifecycleUseCase.getStatus().status();
-            if (polled == GatewayStatus.READY || polled == GatewayStatus.QR_PENDING) {
+            if (polled == GatewayStatus.READY) {
                 return;
+            }
+            if (polled == GatewayStatus.QR_PENDING) {
+                throw new DomainException(
+                        "Gateway do WhatsApp aguardando pareamento via QR Code (QR_PENDING). Escaneie o QR Code no painel administrativo antes de enviar mensagens."
+                );
             }
         }
     }
