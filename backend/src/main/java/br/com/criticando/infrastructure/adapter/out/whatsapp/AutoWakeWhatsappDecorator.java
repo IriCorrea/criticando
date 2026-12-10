@@ -50,7 +50,7 @@ public class AutoWakeWhatsappDecorator implements WhatsappGatewayPort {
             whatsappLifecycleUseCase.recordActivity();
         }
 
-        if (current == GatewayStatus.READY || wakeReadyTimeout.isZero()) {
+        if (current == GatewayStatus.READY || current == GatewayStatus.QR_PENDING || wakeReadyTimeout.isZero()) {
             return;
         }
 
@@ -64,7 +64,8 @@ public class AutoWakeWhatsappDecorator implements WhatsappGatewayPort {
                 Thread.currentThread().interrupt();
                 return;
             }
-            if (whatsappLifecycleUseCase.getStatus().status() == GatewayStatus.READY) {
+            GatewayStatus polled = whatsappLifecycleUseCase.getStatus().status();
+            if (polled == GatewayStatus.READY || polled == GatewayStatus.QR_PENDING) {
                 return;
             }
         }

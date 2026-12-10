@@ -2,6 +2,7 @@ package br.com.criticando.infrastructure.adapter.out.azure;
 
 import br.com.criticando.application.port.out.GatewayLifecyclePort;
 import br.com.criticando.domain.exception.DomainException;
+import br.com.criticando.domain.model.GatewayQrState;
 import br.com.criticando.domain.model.GatewayStatus;
 import br.com.criticando.infrastructure.adapter.out.whatsapp.EvolutionWhatsappAdapter;
 import br.com.criticando.infrastructure.config.CriticandoProperties;
@@ -18,6 +19,8 @@ import org.springframework.http.MediaType;
 import org.springframework.web.client.RestClient;
 
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.Objects;
 
 public class AzureContainerAppsLifecycleAdapter implements GatewayLifecyclePort {
@@ -73,7 +76,7 @@ public class AzureContainerAppsLifecycleAdapter implements GatewayLifecyclePort 
         if (currentMinReplicas < 1) {
             patchMinReplicas(currentApp, 1);
         }
-        return probeGatewayHealth() ? GatewayStatus.READY : GatewayStatus.STARTING;
+        return probeGatewayStatus();
     }
 
     @Override
@@ -83,7 +86,78 @@ public class AzureContainerAppsLifecycleAdapter implements GatewayLifecyclePort 
         if (minReplicas <= 0) {
             return GatewayStatus.SLEEPING;
         }
-        return probeGatewayHealth() ? GatewayStatus.READY : GatewayStatus.STARTING;
+        return probeGatewayStatus();
+    }
+
+    @Override
+    public GatewayQrState getPairingQr() {
+        JsonNode currentApp = fetchContainerAppResource();
+        int minReplicas = extractMinReplicas(currentApp);
+        if (minReplicas <= 0) {
+            return new GatewayQrState(
+                    GatewayStatus.SLEEPING,
+                    false,
+                    false,
+                    null,
+                    null,
+                    null,
+                    "Gateway do WhatsApp está dormindo. Acorde-o para gerar o QR Code."
+            );
+        }
+
+        try {
+            return gatewayRestClient.get()
+                    .uri("/qr")
+                    .header(EvolutionWhatsappAdapter.API_KEY_HEADER, whatsappApiKey)
+                    .accept(MediaType.APPLICATION_JSON)
+                    .exchange((request, response) -> {
+                        int statusCode = response.getStatusCode().value();
+                        String rawBody = new String(response.getBody().readAllBytes(), StandardCharsets.UTF_8);
+
+                        if (statusCode == 204 || rawBody.isBlank()) {
+                            return new GatewayQrState(
+                                    GatewayStatus.STARTING,
+                                    false,
+                                    false,
+                                    null,
+                                    null,
+                                    null,
+                                    "QR Code ainda não disponível. Aguarde a inicialização do gateway."
+                            );
+                        }
+
+                        JsonNode payload = objectMapper.readTree(rawBody);
+                        boolean connected = payload.path("connected").asBoolean(statusCode == 409);
+                        String qr = nullableText(payload.path("qr"));
+                        String qrDataUrl = nullableText(payload.path("qrDataUrl"));
+                        boolean qrAvailable = payload.path("qrAvailable").asBoolean(qr != null || qrDataUrl != null);
+                        String rawStatus = payload.path("status").asText("");
+                        GatewayStatus mappedStatus = resolveGatewayStatus(rawStatus, connected, qrAvailable);
+                        Instant updatedAt = parseOptionalInstant(nullableText(payload.path("updatedAt")));
+                        String message = nullableText(payload.path("message"));
+
+                        return new GatewayQrState(
+                                mappedStatus,
+                                connected,
+                                qrAvailable && !connected,
+                                connected ? null : qr,
+                                connected ? null : qrDataUrl,
+                                connected ? null : updatedAt,
+                                message
+                        );
+                    });
+        } catch (Exception ex) {
+            log.debug("Gateway do WhatsApp ainda não respondeu ao endpoint /qr: {}", ex.getMessage());
+            return new GatewayQrState(
+                    GatewayStatus.STARTING,
+                    false,
+                    false,
+                    null,
+                    null,
+                    null,
+                    "Gateway do WhatsApp ainda está iniciando. Tente novamente em alguns segundos."
+            );
+        }
     }
 
     @Override
@@ -150,7 +224,7 @@ public class AzureContainerAppsLifecycleAdapter implements GatewayLifecyclePort 
         }
     }
 
-    private boolean probeGatewayHealth() {
+    private GatewayStatus probeGatewayStatus() {
         try {
             String body = gatewayRestClient.get()
                     .uri("/health")
@@ -159,15 +233,49 @@ public class AzureContainerAppsLifecycleAdapter implements GatewayLifecyclePort 
                     .retrieve()
                     .body(String.class);
             if (body == null || body.isBlank()) {
-                return false;
+                return GatewayStatus.STARTING;
             }
             JsonNode health = objectMapper.readTree(body);
             String status = health.path("status").asText("");
             boolean connected = health.path("connected").asBoolean(false);
-            return "READY".equalsIgnoreCase(status) || connected;
+            boolean qrAvailable = health.path("qrAvailable").asBoolean(false);
+            return resolveGatewayStatus(status, connected, qrAvailable);
         } catch (Exception ex) {
-            log.debug("Gateway do WhatsApp ainda não respondeu READY no healthcheck: {}", ex.getMessage());
-            return false;
+            log.debug("Gateway do WhatsApp ainda não respondeu ao healthcheck: {}", ex.getMessage());
+            return GatewayStatus.STARTING;
+        }
+    }
+
+    private static GatewayStatus resolveGatewayStatus(String rawStatus, boolean connected, boolean qrAvailable) {
+        if (connected
+                || "READY".equalsIgnoreCase(rawStatus)
+                || "CONNECTED".equalsIgnoreCase(rawStatus)) {
+            return GatewayStatus.READY;
+        }
+        if (qrAvailable
+                || "QR_PENDING".equalsIgnoreCase(rawStatus)
+                || "WAITING_QR".equalsIgnoreCase(rawStatus)) {
+            return GatewayStatus.QR_PENDING;
+        }
+        return GatewayStatus.STARTING;
+    }
+
+    private static String nullableText(JsonNode node) {
+        if (node == null || node.isMissingNode() || node.isNull()) {
+            return null;
+        }
+        String text = node.asText();
+        return text == null || text.isBlank() ? null : text;
+    }
+
+    private static Instant parseOptionalInstant(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        try {
+            return Instant.parse(value.trim());
+        } catch (Exception ignored) {
+            return null;
         }
     }
 

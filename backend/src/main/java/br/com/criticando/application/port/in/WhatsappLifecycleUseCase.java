@@ -1,5 +1,6 @@
 package br.com.criticando.application.port.in;
 
+import br.com.criticando.domain.model.GatewayQrState;
 import br.com.criticando.domain.model.GatewayStatus;
 
 import java.time.Duration;
@@ -11,6 +12,8 @@ public interface WhatsappLifecycleUseCase {
     WhatsappGatewaySnapshot wakeUp();
 
     WhatsappGatewaySnapshot getStatus();
+
+    GatewayQrState getPairingQr();
 
     void recordActivity();
 

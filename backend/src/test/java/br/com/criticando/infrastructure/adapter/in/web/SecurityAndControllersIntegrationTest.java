@@ -144,7 +144,11 @@ class SecurityAndControllersIntegrationTest {
                         .content("{\"chatId\":\"120363999@g.us\",\"text\":\"!mural\"}"))
                 .andExpect(status().isUnauthorized());
 
-        // 3. Wake e Status do WhatsApp Gateway pelo narrador autenticado
+        // 3. Wake, Status e QR Code do WhatsApp Gateway pelo narrador autenticado
+        mockMvc.perform(get("/api/admin/whatsapp/qr"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
+
         mockMvc.perform(post("/api/admin/whatsapp/wake")
                         .with(jwt().jwt(j -> j.claim("email", "narrador@rpg.com"))))
                 .andExpect(status().isOk())
@@ -154,6 +158,13 @@ class SecurityAndControllersIntegrationTest {
                         .with(jwt().jwt(j -> j.claim("email", "narrador@rpg.com"))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("READY"));
+
+        mockMvc.perform(get("/api/admin/whatsapp/qr")
+                        .with(jwt().jwt(j -> j.claim("email", "narrador@rpg.com"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("READY"))
+                .andExpect(jsonPath("$.connected").value(true))
+                .andExpect(jsonPath("$.qrAvailable").value(false));
 
         // 4. Criar campanha
         MvcResult createCampaignResult = mockMvc.perform(post("/api/admin/campaigns")

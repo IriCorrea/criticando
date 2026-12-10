@@ -33,9 +33,29 @@ export interface paths {
         };
         /**
          * Consulta o estado atual do gateway do WhatsApp
-         * @description Retorna SLEEPING, STARTING ou READY conforme o estado atual do container.
+         * @description Retorna SLEEPING, STARTING, QR_PENDING ou READY conforme o estado atual do container e da sessão WhatsApp.
          */
         get: operations["getWhatsappGatewayStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/whatsapp/qr": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Obtém o QR Code pendente de pareamento do gateway WhatsApp
+         * @description Consulta o gateway interno do WhatsApp autenticado para retornar o QR Code mais recente (string bruta e data URL PNG base64) quando o estado for QR_PENDING, ou o estado atual quando já conectado (READY) ou iniciando (STARTING/SLEEPING).
+         */
+        get: operations["getWhatsappPairingQr"];
         put?: never;
         post?: never;
         delete?: never;
@@ -148,7 +168,7 @@ export interface components {
          * @description Estado operacional do container gateway do WhatsApp
          * @enum {string}
          */
-        WhatsappGatewayStatus: "SLEEPING" | "STARTING" | "READY";
+        WhatsappGatewayStatus: "SLEEPING" | "STARTING" | "QR_PENDING" | "READY";
         WhatsappStatusResponse: {
             status: components["schemas"]["WhatsappGatewayStatus"];
             /**
@@ -156,6 +176,24 @@ export interface components {
              * @description Data/hora UTC da última atividade registrada
              */
             lastActivityAt?: string;
+        };
+        WhatsappQrResponse: {
+            status: components["schemas"]["WhatsappGatewayStatus"];
+            /** @description Indica se a sessão do WhatsApp já está conectada */
+            connected: boolean;
+            /** @description Indica se existe um QR Code pendente pronto para leitura */
+            qrAvailable: boolean;
+            /** @description Conteúdo bruto do QR Code gerado pelo gateway (quando disponível) */
+            qr?: string;
+            /** @description Data URL PNG base64 pronta para renderização em tag <img> (quando disponível) */
+            qrDataUrl?: string;
+            /**
+             * Format: date-time
+             * @description Data/hora UTC da última atualização do QR Code
+             */
+            updatedAt?: string;
+            /** @description Mensagem explicativa sobre o estado atual do pareamento */
+            message?: string;
         };
         CreateCampaignRequest: {
             /**
@@ -425,6 +463,29 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WhatsappStatusResponse"];
+                };
+            };
+            401: components["responses"]["UnauthorizedError"];
+            403: components["responses"]["ForbiddenError"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    getWhatsappPairingQr: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Estado do pareamento e QR Code atual (quando disponível) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WhatsappQrResponse"];
                 };
             };
             401: components["responses"]["UnauthorizedError"];

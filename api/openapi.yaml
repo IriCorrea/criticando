@@ -54,7 +54,7 @@ paths:
         - WhatsappLifecycle
       operationId: getWhatsappGatewayStatus
       summary: Consulta o estado atual do gateway do WhatsApp
-      description: Retorna SLEEPING, STARTING ou READY conforme o estado atual do container.
+      description: Retorna SLEEPING, STARTING, QR_PENDING ou READY conforme o estado atual do container e da sessão WhatsApp.
       security:
         - googleBearerAuth: []
       responses:
@@ -64,6 +64,32 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/WhatsappStatusResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/admin/whatsapp/qr:
+    get:
+      tags:
+        - WhatsappLifecycle
+      operationId: getWhatsappPairingQr
+      summary: Obtém o QR Code pendente de pareamento do gateway WhatsApp
+      description: >
+        Consulta o gateway interno do WhatsApp autenticado para retornar o QR Code mais recente
+        (string bruta e data URL PNG base64) quando o estado for QR_PENDING, ou o estado atual
+        quando já conectado (READY) ou iniciando (STARTING/SLEEPING).
+      security:
+        - googleBearerAuth: []
+      responses:
+        '200':
+          description: Estado do pareamento e QR Code atual (quando disponível)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WhatsappQrResponse'
         '401':
           $ref: '#/components/responses/UnauthorizedError'
         '403':
@@ -368,6 +394,7 @@ components:
       enum:
         - SLEEPING
         - STARTING
+        - QR_PENDING
         - READY
 
     WhatsappStatusResponse:
@@ -381,6 +408,35 @@ components:
           type: string
           format: date-time
           description: Data/hora UTC da última atividade registrada
+
+    WhatsappQrResponse:
+      type: object
+      required:
+        - status
+        - connected
+        - qrAvailable
+      properties:
+        status:
+          $ref: '#/components/schemas/WhatsappGatewayStatus'
+        connected:
+          type: boolean
+          description: Indica se a sessão do WhatsApp já está conectada
+        qrAvailable:
+          type: boolean
+          description: Indica se existe um QR Code pendente pronto para leitura
+        qr:
+          type: string
+          description: Conteúdo bruto do QR Code gerado pelo gateway (quando disponível)
+        qrDataUrl:
+          type: string
+          description: Data URL PNG base64 pronta para renderização em tag <img> (quando disponível)
+        updatedAt:
+          type: string
+          format: date-time
+          description: Data/hora UTC da última atualização do QR Code
+        message:
+          type: string
+          description: Mensagem explicativa sobre o estado atual do pareamento
 
     CreateCampaignRequest:
       type: object

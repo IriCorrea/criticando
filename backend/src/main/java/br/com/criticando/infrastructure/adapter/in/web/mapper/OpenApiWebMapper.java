@@ -9,6 +9,7 @@ import br.com.criticando.application.port.in.QueryPublicMuralUseCase.PublicMural
 import br.com.criticando.application.port.in.WhatsappLifecycleUseCase.WhatsappGatewaySnapshot;
 import br.com.criticando.domain.model.Achievement;
 import br.com.criticando.domain.model.Campaign;
+import br.com.criticando.domain.model.GatewayQrState;
 import br.com.criticando.domain.model.GatewayStatus;
 import br.com.criticando.domain.model.Trophy;
 import br.com.criticando.infrastructure.adapter.in.web.dto.AchievementResponse;
@@ -18,6 +19,7 @@ import br.com.criticando.infrastructure.adapter.in.web.dto.CreateCampaignRequest
 import br.com.criticando.infrastructure.adapter.in.web.dto.PublicMuralResponse;
 import br.com.criticando.infrastructure.adapter.in.web.dto.TrophyResponse;
 import br.com.criticando.infrastructure.adapter.in.web.dto.WhatsappGatewayStatus;
+import br.com.criticando.infrastructure.adapter.in.web.dto.WhatsappQrResponse;
 import br.com.criticando.infrastructure.adapter.in.web.dto.WhatsappStatusResponse;
 import br.com.criticando.infrastructure.adapter.in.web.dto.WhatsappWebhookEvolutionData;
 import br.com.criticando.infrastructure.adapter.in.web.dto.WhatsappWebhookMessageContent;
@@ -143,6 +145,19 @@ public class OpenApiWebMapper {
         return response;
     }
 
+    public WhatsappQrResponse toWhatsappQrResponse(GatewayQrState state) {
+        WhatsappQrResponse response = new WhatsappQrResponse(
+                mapGatewayStatus(state.status()),
+                state.connected(),
+                state.qrAvailable()
+        );
+        response.setQr(state.qr());
+        response.setQrDataUrl(state.qrDataUrl());
+        response.setUpdatedAt(toUtcOffsetDateTime(state.updatedAt()));
+        response.setMessage(state.message());
+        return response;
+    }
+
     public IncomingWhatsappMessage toIncomingWhatsappMessage(WhatsappWebhookRequest request) {
         if (request == null) {
             return new IncomingWhatsappMessage(null, null, false);
@@ -166,6 +181,7 @@ public class OpenApiWebMapper {
         return switch (status) {
             case SLEEPING -> WhatsappGatewayStatus.SLEEPING;
             case STARTING -> WhatsappGatewayStatus.STARTING;
+            case QR_PENDING -> WhatsappGatewayStatus.QR_PENDING;
             case READY -> WhatsappGatewayStatus.READY;
         };
     }

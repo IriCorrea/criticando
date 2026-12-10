@@ -3,6 +3,7 @@ package br.com.criticando.application.service;
 import br.com.criticando.application.port.in.WhatsappLifecycleUseCase;
 import br.com.criticando.application.port.out.GatewayLifecyclePort;
 import br.com.criticando.domain.exception.DomainException;
+import br.com.criticando.domain.model.GatewayQrState;
 import br.com.criticando.domain.model.GatewayStatus;
 
 import java.time.Clock;
@@ -40,6 +41,11 @@ public class WhatsappLifecycleApplicationService implements WhatsappLifecycleUse
     public WhatsappGatewaySnapshot getStatus() {
         GatewayStatus currentStatus = gatewayLifecyclePort.getGatewayStatus();
         return new WhatsappGatewaySnapshot(currentStatus, Optional.ofNullable(lastActivityAt.get()));
+    }
+
+    @Override
+    public GatewayQrState getPairingQr() {
+        return gatewayLifecyclePort.getPairingQr();
     }
 
     @Override

@@ -96,6 +96,7 @@ class HexagonalArchitectureAndOpenApiContractTest {
         List<String> expectedDtos = List.of(
                 "br.com.criticando.infrastructure.adapter.in.web.dto.WhatsappGatewayStatus",
                 "br.com.criticando.infrastructure.adapter.in.web.dto.WhatsappStatusResponse",
+                "br.com.criticando.infrastructure.adapter.in.web.dto.WhatsappQrResponse",
                 "br.com.criticando.infrastructure.adapter.in.web.dto.CreateCampaignRequest",
                 "br.com.criticando.infrastructure.adapter.in.web.dto.CampaignResponse",
                 "br.com.criticando.infrastructure.adapter.in.web.dto.AchievementResponse",
@@ -111,6 +112,11 @@ class HexagonalArchitectureAndOpenApiContractTest {
             assertThat(Class.forName(fqcn)).isNotNull();
         }
 
+        assertOperationSecurity(
+                Class.forName("br.com.criticando.infrastructure.adapter.in.web.api.WhatsappLifecycleApi"),
+                "getWhatsappPairingQr",
+                List.of("googleBearerAuth")
+        );
         assertOperationSecurity(
                 Class.forName("br.com.criticando.infrastructure.adapter.in.web.api.CampaignsApi"),
                 "createCampaign",
