@@ -70,6 +70,7 @@ export function createGatewayApp({ gateway, whatsappApiKey, gatewayToken, logger
     const qrUpdatedAt =
       typeof gateway.getQrUpdatedAt === 'function' ? gateway.getQrUpdatedAt() : null;
 
+    res.set('Cache-Control', 'no-store');
     res.status(200).json({
       status,
       connected,
@@ -231,6 +232,13 @@ export function createGatewayApp({ gateway, whatsappApiKey, gatewayToken, logger
 
   app.post('/api/messages/text', handleText);
   app.post('/message/sendText/:instance', handleText);
+
+  app.use((req, res) => {
+    res.status(404).json({
+      error: 'ROUTE_NOT_FOUND',
+      message: `Rota não encontrada no whatsapp-gateway: ${req.method} ${req.originalUrl}`
+    });
+  });
 
   return app;
 }

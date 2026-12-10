@@ -338,3 +338,88 @@ test('createGatewayApp protege /qr e /qr.png, distingue STARTING/QR_PENDING/READ
     server.close();
   }
 });
+
+test('GET /health responde 200 com { status, connected, qrAvailable, qrUpdatedAt }, Cache-Control: no-store e não cai em 404', async () => {
+  const state = {
+    connected: false,
+    qr: null,
+    qrUpdatedAt: null
+  };
+
+  const app = createGatewayApp({
+    gateway: {
+      isConnected: () => state.connected,
+      getLatestQr: () => state.qr,
+      getQrUpdatedAt: () => state.qrUpdatedAt,
+      getStatus: () => (state.connected ? 'READY' : state.qr ? 'QR_PENDING' : 'STARTING'),
+      sendSticker: async () => {},
+      sendText: async () => {}
+    },
+    whatsappApiKey: 'prod-wa-key',
+    gatewayToken: 'prod-alt-token'
+  });
+
+  const server = app.listen(0);
+  try {
+    const { port } = server.address();
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    // Sem credencial -> 401 (nunca 404)
+    const unauth = await fetch(`${baseUrl}/health`);
+    assert.equal(unauth.status, 401);
+    assert.equal((await unauth.json()).error, 'UNAUTHORIZED');
+
+    // STARTING com X-Api-Key
+    const startingRes = await fetch(`${baseUrl}/health`, {
+      headers: { 'X-Api-Key': 'prod-wa-key' }
+    });
+    assert.equal(startingRes.status, 200);
+    assert.equal(startingRes.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(await startingRes.json(), {
+      status: 'STARTING',
+      connected: false,
+      qrAvailable: false,
+      qrUpdatedAt: null
+    });
+
+    // QR_PENDING com x-gateway-token e Authorization Bearer
+    state.qr = '2@sample-qr-data';
+    state.qrUpdatedAt = '2026-12-10T15:20:00.000Z';
+
+    const qrPendingRes = await fetch(`${baseUrl}/health`, {
+      headers: { 'x-gateway-token': 'prod-alt-token' }
+    });
+    assert.equal(qrPendingRes.status, 200);
+    assert.deepEqual(await qrPendingRes.json(), {
+      status: 'QR_PENDING',
+      connected: false,
+      qrAvailable: true,
+      qrUpdatedAt: '2026-12-10T15:20:00.000Z'
+    });
+
+    // READY com apikey
+    state.connected = true;
+    state.qr = null;
+    state.qrUpdatedAt = null;
+
+    const readyRes = await fetch(`${baseUrl}/health`, {
+      headers: { apikey: 'prod-wa-key' }
+    });
+    assert.equal(readyRes.status, 200);
+    assert.deepEqual(await readyRes.json(), {
+      status: 'READY',
+      connected: true,
+      qrAvailable: false,
+      qrUpdatedAt: null
+    });
+
+    // Rota desconhecida autenticada retorna ROUTE_NOT_FOUND explícito
+    const notFoundRes = await fetch(`${baseUrl}/rota-inexistente`, {
+      headers: { Authorization: 'Bearer prod-wa-key' }
+    });
+    assert.equal(notFoundRes.status, 404);
+    assert.equal((await notFoundRes.json()).error, 'ROUTE_NOT_FOUND');
+  } finally {
+    server.close();
+  }
+});
