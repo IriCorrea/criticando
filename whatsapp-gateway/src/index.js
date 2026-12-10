@@ -15,9 +15,9 @@ async function bootstrap() {
     logger
   });
 
-  const server = app.listen(config.port, () => {
+  const server = app.listen(config.port, '0.0.0.0', () => {
     logger.info(
-      { port: config.port, sessionDir: config.sessionDir },
+      { host: '0.0.0.0', port: config.port, sessionDir: config.sessionDir },
       'Criticando WhatsApp Gateway iniciado com sucesso.'
     );
   });

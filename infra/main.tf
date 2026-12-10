@@ -160,8 +160,11 @@ resource "azurerm_container_app" "whatsapp_gateway" {
     value = var.webhook_api_key
   }
 
+  # Azure Container Apps Express não suporta service discovery interno (.internal / http://<app-name>);
+  # a comunicação app-to-app ocorre via HTTPS pelo FQDN do app. Todas as rotas sensíveis (/health, /qr, /qr.png, /api/messages/*)
+  # exigem autenticação via WHATSAPP_API_KEY / WHATSAPP_GATEWAY_TOKEN.
   ingress {
-    external_enabled = false
+    external_enabled = true
     target_port      = 3001
     transport        = "http"
 

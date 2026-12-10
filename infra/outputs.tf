@@ -44,12 +44,12 @@ output "api_url" {
 }
 
 output "whatsapp_container_app_name" {
-  description = "Nome do Azure Container App interno do gateway WhatsApp."
+  description = "Nome do Azure Container App do gateway WhatsApp."
   value       = azurerm_container_app.whatsapp_gateway.name
 }
 
 output "whatsapp_gateway_internal_url" {
-  description = "URL HTTPS interna do gateway WhatsApp no Container Apps Environment."
+  description = "URL HTTPS do gateway WhatsApp no Container Apps Environment (protegido por WHATSAPP_API_KEY)."
   value       = "https://${azurerm_container_app.whatsapp_gateway.ingress[0].fqdn}"
 }
 
