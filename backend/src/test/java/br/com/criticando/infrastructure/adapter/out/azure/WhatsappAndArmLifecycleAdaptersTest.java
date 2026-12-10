@@ -277,12 +277,60 @@ class WhatsappAndArmLifecycleAdaptersTest {
         gwServer.expect(requestTo("http://whatsapp-gateway.internal:3001/qr"))
                 .andExpect(method(HttpMethod.GET))
                 .andExpect(header("X-Api-Key", "wa-secret-key"))
+                .andExpect(header("x-gateway-token", "wa-secret-key"))
                 .andRespond(withStatus(HttpStatus.NO_CONTENT));
 
         GatewayQrState startingQr = adapter.getPairingQr();
         assertThat(startingQr.status()).isEqualTo(GatewayStatus.STARTING);
         assertThat(startingQr.connected()).isFalse();
         assertThat(startingQr.qrAvailable()).isFalse();
+        armServer.verify();
+        gwServer.verify();
+
+        // 6. Fallback automático para properties.configuration.ingress.fqdn do ARM quando WHATSAPP_GATEWAY_URL falha (ex.: 502)
+        armServer.reset();
+        gwServer.reset();
+
+        String awakeAppWithLiveFqdnJson = """
+                {
+                  "properties": {
+                    "configuration": {
+                      "ingress": {
+                        "fqdn": "ca-criticando-whatsapp-prod.internal.wittypebble-34523623.brazilsouth.azurecontainerapps.io"
+                      }
+                    },
+                    "template": {
+                      "scale": {"minReplicas": 1, "maxReplicas": 1}
+                    }
+                  }
+                }
+                """;
+
+        armServer.expect(requestTo(ARM_URI))
+                .andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess(awakeAppWithLiveFqdnJson, MediaType.APPLICATION_JSON));
+
+        gwServer.expect(requestTo("http://whatsapp-gateway.internal:3001/health"))
+                .andExpect(method(HttpMethod.GET))
+                .andExpect(header("X-Api-Key", "wa-secret-key"))
+                .andRespond(withStatus(HttpStatus.BAD_GATEWAY).body("upstream unavailable"));
+
+        gwServer.expect(requestTo("https://ca-criticando-whatsapp-prod.internal.wittypebble-34523623.brazilsouth.azurecontainerapps.io/health"))
+                .andExpect(method(HttpMethod.GET))
+                .andExpect(header("X-Api-Key", "wa-secret-key"))
+                .andExpect(header("x-gateway-token", "wa-secret-key"))
+                .andRespond(withSuccess("""
+                        {
+                          "status": "QR_PENDING",
+                          "connected": false,
+                          "qrAvailable": true,
+                          "qrUpdatedAt": "2026-12-10T14:45:00Z"
+                        }
+                        """, MediaType.APPLICATION_JSON));
+
+        var fallbackHealth = adapter.getGatewayHealth();
+        assertThat(fallbackHealth.status()).isEqualTo(GatewayStatus.QR_PENDING);
+        assertThat(fallbackHealth.qrUpdatedAt()).isEqualTo(Instant.parse("2026-12-10T14:45:00Z"));
         armServer.verify();
         gwServer.verify();
     }
@@ -362,5 +410,31 @@ class WhatsappAndArmLifecycleAdaptersTest {
         currentInstant.set(Instant.parse("2026-12-04T21:00:01Z"));
         assertThat(scheduler.checkInactivityAndSleep()).isTrue();
         assertThat(lifecycleUseCase.getStatus().status()).isEqualTo(GatewayStatus.SLEEPING);
+    }
+
+    @Test
+    @DisplayName("AutoWakeWhatsappDecorator deve falhar rapidamente com DomainException quando o gateway estiver em QR_PENDING")
+    void shouldFailFastWhenAutoWakeDetectsQrPending() {
+        WhatsappLifecycleUseCase lifecycleUseCase = mock(WhatsappLifecycleUseCase.class);
+        WhatsappGatewayPort rawDelegate = mock(WhatsappGatewayPort.class);
+
+        when(lifecycleUseCase.getStatus()).thenReturn(
+                new WhatsappLifecycleUseCase.WhatsappGatewaySnapshot(GatewayStatus.QR_PENDING, java.util.Optional.of(Instant.now()))
+        );
+
+        AutoWakeWhatsappDecorator decorator = new AutoWakeWhatsappDecorator(
+                rawDelegate,
+                lifecycleUseCase,
+                Duration.ofSeconds(15),
+                Duration.ofMillis(100)
+        );
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                () -> decorator.sendTextMessage("120363000@g.us", "Olá")
+        )
+                .isInstanceOf(br.com.criticando.domain.exception.DomainException.class)
+                .hasMessageContaining("QR_PENDING");
+
+        org.mockito.Mockito.verifyNoInteractions(rawDelegate);
     }
 }
