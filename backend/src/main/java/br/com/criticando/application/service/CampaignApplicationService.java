@@ -1,6 +1,7 @@
 package br.com.criticando.application.service;
 
 import br.com.criticando.application.port.in.ManageCampaignUseCase;
+import br.com.criticando.application.port.in.ResolveWhatsappGroupInviteUseCase;
 import br.com.criticando.application.port.out.CampaignRepositoryPort;
 import br.com.criticando.application.port.out.WhatsappGatewayPort;
 import br.com.criticando.domain.exception.DomainException;
@@ -15,24 +16,27 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public class CampaignApplicationService implements ManageCampaignUseCase {
 
     private static final int MAX_SLUG_GENERATION_ATTEMPTS = 5;
+    private static final Pattern DIRECT_JID_PATTERN = Pattern.compile("^([^@\\s]+)@(g\\.us|s\\.whatsapp\\.net)$", Pattern.CASE_INSENSITIVE);
+    private static final Pattern GROUP_JID_PATTERN = Pattern.compile("^([^@\\s]+)@(g\\.us)$", Pattern.CASE_INSENSITIVE);
     private static final Pattern PURE_INVITE_CODE_PATTERN = Pattern.compile("^[A-Za-z0-9_-]{10,64}$");
     private static final Pattern CONTAINS_LETTER_PATTERN = Pattern.compile(".*[A-Za-z].*");
 
     private final CampaignRepositoryPort campaignRepositoryPort;
-    private final WhatsappGatewayPort whatsappGatewayPort;
+    private final ResolveWhatsappGroupInviteUseCase resolveWhatsappGroupInviteUseCase;
     private final Clock clock;
 
     public CampaignApplicationService(CampaignRepositoryPort campaignRepositoryPort) {
-        this(campaignRepositoryPort, null, Clock.systemUTC());
+        this(campaignRepositoryPort, (ResolveWhatsappGroupInviteUseCase) null, Clock.systemUTC());
     }
 
     public CampaignApplicationService(CampaignRepositoryPort campaignRepositoryPort, Clock clock) {
-        this(campaignRepositoryPort, null, clock);
+        this(campaignRepositoryPort, (ResolveWhatsappGroupInviteUseCase) null, clock);
     }
 
     public CampaignApplicationService(
@@ -40,8 +44,20 @@ public class CampaignApplicationService implements ManageCampaignUseCase {
             WhatsappGatewayPort whatsappGatewayPort,
             Clock clock
     ) {
+        this(
+                campaignRepositoryPort,
+                whatsappGatewayPort != null ? whatsappGatewayPort::resolveGroupInvite : null,
+                clock
+        );
+    }
+
+    public CampaignApplicationService(
+            CampaignRepositoryPort campaignRepositoryPort,
+            ResolveWhatsappGroupInviteUseCase resolveWhatsappGroupInviteUseCase,
+            Clock clock
+    ) {
         this.campaignRepositoryPort = Objects.requireNonNull(campaignRepositoryPort, "campaignRepositoryPort é obrigatório.");
-        this.whatsappGatewayPort = whatsappGatewayPort;
+        this.resolveWhatsappGroupInviteUseCase = resolveWhatsappGroupInviteUseCase;
         this.clock = Objects.requireNonNull(clock, "clock é obrigatório.");
     }
 
@@ -85,16 +101,39 @@ public class CampaignApplicationService implements ManageCampaignUseCase {
             return rawTarget;
         }
         String trimmed = rawTarget.trim();
+
+        Matcher directJidMatcher = DIRECT_JID_PATTERN.matcher(trimmed);
+        if (directJidMatcher.matches()) {
+            return directJidMatcher.group(1) + "@" + directJidMatcher.group(2).toLowerCase(Locale.ROOT);
+        }
+
         if (!looksLikeGroupInvite(trimmed)) {
             return trimmed;
         }
-        if (whatsappGatewayPort == null) {
+
+        if (resolveWhatsappGroupInviteUseCase == null) {
             throw new DomainException(
-                    "Não foi possível resolver o link de convite do grupo porque o gateway do WhatsApp não está configurado."
+                    "Não foi possível resolver o link de convite do grupo porque a resolução de convites do WhatsApp não está configurada."
             );
         }
-        WhatsappGroupInviteResolution resolution = whatsappGatewayPort.resolveGroupInvite(trimmed);
-        return resolution.groupJid();
+
+        WhatsappGroupInviteResolution resolution = resolveWhatsappGroupInviteUseCase.resolveGroupInvite(trimmed);
+        if (resolution == null || resolution.groupJid() == null || resolution.groupJid().isBlank()) {
+            throw new DomainException(
+                    "Não foi possível resolver o convite do WhatsApp para um JID de grupo (@g.us) válido. A campanha não foi salva."
+            );
+        }
+
+        String resolvedJid = resolution.groupJid().trim();
+        Matcher groupJidMatcher = GROUP_JID_PATTERN.matcher(resolvedJid);
+        if (!groupJidMatcher.matches()) {
+            throw new DomainException(
+                    "O convite informado não retornou um JID de grupo válido (@g.us): '%s'. A campanha não foi salva."
+                            .formatted(resolvedJid)
+            );
+        }
+
+        return groupJidMatcher.group(1) + "@g.us";
     }
 
     static boolean looksLikeGroupInvite(String trimmedTarget) {
@@ -107,7 +146,9 @@ public class CampaignApplicationService implements ManageCampaignUseCase {
         String lower = trimmedTarget.toLowerCase(Locale.ROOT);
         if (lower.startsWith("http://")
                 || lower.startsWith("https://")
-                || lower.contains("chat.whatsapp.com")) {
+                || lower.contains("chat.whatsapp.com")
+                || lower.contains("://")
+                || trimmedTarget.contains("/")) {
             return true;
         }
         return PURE_INVITE_CODE_PATTERN.matcher(trimmedTarget).matches()

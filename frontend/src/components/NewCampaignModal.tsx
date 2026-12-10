@@ -20,8 +20,13 @@ interface NewCampaignModalProps {
   onUnauthorized: () => void;
 }
 
+const GROUP_JID_REGEX = /^[^@\s]+@g\.us$/i;
 const PURE_INVITE_CODE_REGEX = /^[A-Za-z0-9_-]{10,64}$/;
 const CONTAINS_LETTER_REGEX = /[A-Za-z]/;
+
+function isGroupJid(value: string): boolean {
+  return GROUP_JID_REGEX.test(value.trim());
+}
 
 function looksLikeGroupInvite(value: string): boolean {
   const trimmed = value.trim();
@@ -32,7 +37,9 @@ function looksLikeGroupInvite(value: string): boolean {
   if (
     lower.startsWith("http://") ||
     lower.startsWith("https://") ||
-    lower.includes("chat.whatsapp.com")
+    lower.includes("chat.whatsapp.com") ||
+    lower.includes("://") ||
+    trimmed.includes("/")
   ) {
     return true;
   }
@@ -86,8 +93,10 @@ export function NewCampaignModal({
   const displayHost = window.location.host || "criticando.app";
 
   const handleResolveInvite = useCallback(
-    async (rawInput?: string) => {
+    async (rawInput?: string): Promise<ResolveWhatsappGroupInviteResponse | null> => {
       const candidate = (rawInput ?? whatsappTarget).trim();
+      const inputIsInvite = looksLikeGroupInvite(candidate);
+
       if (!candidate) {
         setResolveError("Cole um link de convite (https://chat.whatsapp.com/...), código ou JID.");
         setResolvedGroup(null);
@@ -109,9 +118,25 @@ export function NewCampaignModal({
         if (resolveRequestIdRef.current !== requestId) {
           return null;
         }
-        setResolvedGroup(result);
-        lastValidatedInputRef.current = candidate;
-        return result;
+
+        const resolvedJid = result.groupJid?.trim() ?? "";
+        if (!resolvedJid || (inputIsInvite && !isGroupJid(resolvedJid))) {
+          setResolvedGroup(null);
+          lastValidatedInputRef.current = "";
+          setResolveError(
+            "Não foi possível obter um JID de grupo (@g.us) válido a partir do convite informado.",
+          );
+          return null;
+        }
+
+        const normalizedResult: ResolveWhatsappGroupInviteResponse = {
+          ...result,
+          groupJid: resolvedJid,
+        };
+        setResolvedGroup(normalizedResult);
+        setWhatsappTarget(resolvedJid);
+        lastValidatedInputRef.current = resolvedJid;
+        return normalizedResult;
       } catch (cause: unknown) {
         if (resolveRequestIdRef.current !== requestId) {
           return null;
@@ -157,15 +182,19 @@ export function NewCampaignModal({
     if (nextValue.trim() !== lastValidatedInputRef.current) {
       setResolvedGroup(null);
       setResolveError(null);
+      setError(null);
     }
   }
 
   function handleTargetPaste(event: ClipboardEvent<HTMLInputElement>) {
     const pasted = event.clipboardData.getData("text")?.trim();
     if (pasted && looksLikeGroupInvite(pasted)) {
-      window.setTimeout(() => {
-        void handleResolveInvite(pasted);
-      }, 0);
+      event.preventDefault();
+      setWhatsappTarget(pasted);
+      setResolvedGroup(null);
+      setResolveError(null);
+      setError(null);
+      void handleResolveInvite(pasted);
     }
   }
 
@@ -195,6 +224,11 @@ export function NewCampaignModal({
     event.preventDefault();
     setError(null);
 
+    if (resolvingInvite) {
+      setError("Aguarde a validação do convite do grupo terminar antes de criar a campanha.");
+      return;
+    }
+
     const trimmedName = name.trim();
     const trimmedTarget = whatsappTarget.trim();
 
@@ -211,10 +245,28 @@ export function NewCampaignModal({
       return;
     }
 
-    const effectiveTarget =
+    let effectiveTarget =
       resolvedGroup && lastValidatedInputRef.current === trimmedTarget
         ? resolvedGroup.groupJid
         : trimmedTarget;
+
+    if (looksLikeGroupInvite(effectiveTarget)) {
+      const resolved = await handleResolveInvite(effectiveTarget);
+      if (!resolved || !isGroupJid(resolved.groupJid)) {
+        setError(
+          "Não foi possível converter o link/código de convite para o JID do grupo (@g.us). Verifique o convite e se o WhatsApp está conectado antes de salvar.",
+        );
+        return;
+      }
+      effectiveTarget = resolved.groupJid;
+    }
+
+    if (looksLikeGroupInvite(effectiveTarget)) {
+      setError(
+        "Informe um JID válido (@g.us) ou valide o link de convite antes de salvar a campanha.",
+      );
+      return;
+    }
 
     setSubmitting(true);
     try {

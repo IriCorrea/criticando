@@ -337,6 +337,24 @@ class SecurityAndControllersIntegrationTest {
                         .content("{\"invite\":\"https://chat.whatsapp.com/OfflineBotCode1234\"}"))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("WHATSAPP_NOT_READY"));
+
+        // 15. Criação de campanha com convite que falha na resolução retorna 409 e NÃO persiste a URL
+        mockMvc.perform(post("/api/admin/campaigns")
+                        .with(jwt().jwt(j -> j.claim("email", "narrador@rpg.com")))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "name": "Campanha Que Nao Deve Salvar Link",
+                                  "whatsappTarget": "https://chat.whatsapp.com/OfflineBotCode1234"
+                                }
+                                """))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("WHATSAPP_NOT_READY"));
+
+        mockMvc.perform(get("/api/admin/campaigns")
+                        .with(jwt().jwt(j -> j.claim("email", "narrador@rpg.com"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2));
     }
 
     private static byte[] generateSamplePngBytes() throws Exception {

@@ -80,10 +80,10 @@ public class UseCaseConfig {
     @Bean
     public ManageCampaignUseCase manageCampaignUseCase(
             CampaignRepositoryPort campaignRepositoryPort,
-            WhatsappGatewayPort whatsappGatewayPort,
+            ResolveWhatsappGroupInviteUseCase resolveWhatsappGroupInviteUseCase,
             Clock clock
     ) {
-        return new CampaignApplicationService(campaignRepositoryPort, whatsappGatewayPort, clock);
+        return new CampaignApplicationService(campaignRepositoryPort, resolveWhatsappGroupInviteUseCase, clock);
     }
 
     @Bean

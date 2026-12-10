@@ -100,4 +100,38 @@ class TrophyAndCampaignDomainTest {
         )).isInstanceOf(DomainException.class)
                 .hasMessageContaining("camp-a");
     }
+
+    @Test
+    @DisplayName("Campaign.create deve rejeitar link de convite cru ou código sem resolução, preservando JID @g.us e restore legado")
+    void shouldRejectRawInviteLinksInCampaignCreate() {
+        assertThatThrownBy(() -> Campaign.create(
+                "mestre@gmail.com",
+                "Mesa Inválida",
+                "https://chat.whatsapp.com/H7hsAZfXNJA00A0WUDADmr?s=sh&p=a&iam=2",
+                FIXED_INSTANT
+        )).isInstanceOf(DomainException.class)
+                .hasMessageContaining("@g.us");
+
+        assertThatThrownBy(() -> Campaign.create(
+                "mestre@gmail.com",
+                "Mesa Inválida",
+                "H7hsAZfXNJA00A0WUDADmr",
+                FIXED_INSTANT
+        )).isInstanceOf(DomainException.class)
+                .hasMessageContaining("@g.us");
+
+        Campaign valid = Campaign.create("mestre@gmail.com", "Mesa Válida", "120363044918273645@g.us", FIXED_INSTANT);
+        assertThat(valid.whatsappTarget()).isEqualTo("120363044918273645@g.us");
+
+        // Restore permanece tolerante para não quebrar leitura de registros legados já gravados
+        Campaign legacyRestored = Campaign.restore(
+                "legacy-1",
+                "mestre@gmail.com",
+                "Mesa Legada",
+                CampaignSlug.of("mesa-legada-1234"),
+                "https://chat.whatsapp.com/H7hsAZfXNJA00A0WUDADmr?s=sh&p=a&iam=2",
+                FIXED_INSTANT
+        );
+        assertThat(legacyRestored.id()).isEqualTo("legacy-1");
+    }
 }
