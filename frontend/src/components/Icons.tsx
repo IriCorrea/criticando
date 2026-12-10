@@ -275,3 +275,14 @@ export function TrashIcon(props: IconProps) {
     </svg>
   );
 }
+
+export function MoreHorizontalIcon(props: IconProps) {
+  return (
+    <svg viewBox="0 0 18 18" fill="none" aria-hidden="true" {...props}>
+      <circle cx="4.25" cy="9" r="1.25" fill="currentColor" />
+      <circle cx="9" cy="9" r="1.25" fill="currentColor" />
+      <circle cx="13.75" cy="9" r="1.25" fill="currentColor" />
+    </svg>
+  );
+}
+

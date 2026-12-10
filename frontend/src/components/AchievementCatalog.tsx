@@ -1,6 +1,13 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { AchievementResponse } from "../api/client";
-import { EditIcon, PlusIcon, SearchIcon, SendIcon } from "./Icons";
+import {
+  CheckIcon,
+  EditIcon,
+  MoreHorizontalIcon,
+  PlusIcon,
+  SearchIcon,
+  TrashIcon,
+} from "./Icons";
 import { StickerThumbnail } from "./StickerThumbnail";
 
 export type AchievementTab = "GLOBAL" | "CAMPAIGN";
@@ -13,8 +20,8 @@ interface AchievementCatalogProps {
   activeTab: AchievementTab;
   onTabChange: (tab: AchievementTab) => void;
   onSelectAchievement: (achievement: AchievementResponse) => void;
-  onQuickSendSelect: (achievement: AchievementResponse) => void;
   onEditAchievement: (achievement: AchievementResponse) => void;
+  onDeleteAchievement: (achievement: AchievementResponse) => void;
   onOpenCreateModal: () => void;
   onRetry: () => void;
 }
@@ -35,12 +42,38 @@ export function AchievementCatalog({
   activeTab,
   onTabChange,
   onSelectAchievement,
-  onQuickSendSelect,
   onEditAchievement,
+  onDeleteAchievement,
   onOpenCreateModal,
   onRetry,
 }: AchievementCatalogProps) {
   const [searchQuery, setSearchQuery] = useState("");
+  const [openMenuAchievementId, setOpenMenuAchievementId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!openMenuAchievementId) return;
+
+    function handlePointerDown(event: MouseEvent) {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest("[data-achievement-card-menu]")) {
+        return;
+      }
+      setOpenMenuAchievementId(null);
+    }
+
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setOpenMenuAchievementId(null);
+      }
+    }
+
+    document.addEventListener("mousedown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [openMenuAchievementId]);
 
   const { globalAchievements, customAchievements } = useMemo(() => {
     const globals: AchievementResponse[] = [];
@@ -245,21 +278,82 @@ export function AchievementCatalog({
           {visibleAchievements.map((achievement) => {
             const isSelected = achievement.id === selectedAchievementId;
             const isGlobal = achievement.scope === "GLOBAL";
+            const isMenuOpen = openMenuAchievementId === achievement.id;
             return (
               <article
                 key={achievement.id}
-                onClick={() => onSelectAchievement(achievement)}
-                className={`group flex cursor-pointer items-center gap-4 rounded-[12px] border bg-surface p-4 transition-colors ${
+                onClick={() => {
+                  setOpenMenuAchievementId(null);
+                  onSelectAchievement(achievement);
+                }}
+                className={`group relative flex cursor-pointer items-center gap-4 rounded-[12px] border bg-surface p-4 transition-colors ${
                   isSelected
                     ? "border-accent ring-1 ring-accent/20"
                     : "border-line hover:border-accent/60"
                 }`}
               >
-                <StickerThumbnail
-                  src={achievement.originalImageUrl || achievement.stickerWebpUrl}
-                  alt={achievement.title}
-                  size="md"
-                />
+                <div
+                  data-achievement-card-menu
+                  className="relative flex shrink-0 flex-col items-start gap-1.5 self-start"
+                >
+                  <button
+                    type="button"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      setOpenMenuAchievementId((current) =>
+                        current === achievement.id ? null : achievement.id,
+                      );
+                    }}
+                    aria-label={`Opções de ${achievement.title}`}
+                    aria-expanded={isMenuOpen}
+                    aria-haspopup="menu"
+                    className="inline-flex h-6 w-7 items-center justify-center rounded-[6px] text-subtle transition-colors hover:bg-parchment/80 hover:text-ink"
+                  >
+                    <MoreHorizontalIcon className="h-4 w-4" />
+                  </button>
+
+                  {isMenuOpen && (
+                    <div
+                      role="menu"
+                      onClick={(event) => event.stopPropagation()}
+                      className="absolute left-0 top-7 z-30 min-w-[136px] rounded-[10px] border border-line bg-surface p-1.5 shadow-paper"
+                    >
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          setOpenMenuAchievementId(null);
+                          onEditAchievement(achievement);
+                        }}
+                        className="flex w-full items-center gap-2 rounded-[8px] px-2.5 py-2 text-left text-[13px] font-medium text-ink transition-colors hover:bg-parchment/70"
+                      >
+                        <EditIcon className="h-3.5 w-3.5 text-subtle" />
+                        <span>Editar</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          setOpenMenuAchievementId(null);
+                          onDeleteAchievement(achievement);
+                        }}
+                        className="mt-0.5 flex w-full items-center gap-2 rounded-[8px] px-2.5 py-2 text-left text-[13px] font-medium text-error-ink transition-colors hover:bg-error-bg/70"
+                      >
+                        <TrashIcon className="h-3.5 w-3.5" />
+                        <span>Excluir</span>
+                      </button>
+                    </div>
+                  )}
+
+                  <StickerThumbnail
+                    src={achievement.originalImageUrl || achievement.stickerWebpUrl}
+                    alt={achievement.title}
+                    size="md"
+                  />
+                </div>
 
                 <div className="flex min-w-0 flex-1 flex-col gap-2">
                   <h3 className="truncate text-[14px] font-semibold leading-[20px] text-ink">
@@ -277,33 +371,16 @@ export function AchievementCatalog({
                   </span>
                 </div>
 
-                <div className="flex shrink-0 items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      onEditAchievement(achievement);
-                    }}
-                    aria-label={`Editar conquista ${achievement.title}`}
-                    title={`Editar "${achievement.title}"`}
-                    className="inline-flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-[8px] text-subtle transition-colors hover:bg-parchment/80 hover:text-accent"
-                  >
-                    <EditIcon className="h-[18px] w-[18px]" />
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      onQuickSendSelect(achievement);
-                    }}
-                    aria-label={`Preparar envio de ${achievement.title}`}
-                    title={`Selecionar "${achievement.title}" no Disparo rápido`}
-                    className="inline-flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-[8px] text-accent transition-colors hover:bg-parchment/80"
-                  >
-                    <SendIcon className="h-[18px] w-[18px]" />
-                  </button>
-                </div>
+                <span
+                  aria-hidden="true"
+                  className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border transition-colors ${
+                    isSelected
+                      ? "border-accent bg-accent text-surface"
+                      : "border-line bg-surface group-hover:border-accent/50"
+                  }`}
+                >
+                  {isSelected && <CheckIcon className="h-3.5 w-3.5" />}
+                </span>
               </article>
             );
           })}
