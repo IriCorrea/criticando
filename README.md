@@ -190,13 +190,3 @@ npm run build
 ```
 
 ---
-
-### Espaços reservados para os prints finais pós-deploy
-
-Após concluir o deploy final na sua infraestrutura, salve as capturas nos caminhos abaixo em `docs/screenshots/` para ativar o restante da galeria:
-
-| Tela / Fluxo | Arquivo esperado | Markdown pronto para usar no README |
-| :--- | :--- | :--- |
-| **Mural Público (`/mural/:publicSlug`)** | `docs/screenshots/mural-publico.png` | `![Mural Público de Troféus](docs/screenshots/mural-publico.png)` |
-| **Pareamento do WhatsApp (QR Code no portal)** | `docs/screenshots/whatsapp-pareamento-qr.png` | `![Pareamento WhatsApp via QR Code](docs/screenshots/whatsapp-pareamento-qr.png)` |
-| **Entrega no WhatsApp (Figurinha + `!mural`)** | `docs/screenshots/whatsapp-figurinha-grupo.png` | `![Figurinha e comando !mural no WhatsApp](docs/screenshots/whatsapp-figurinha-grupo.png)` |
